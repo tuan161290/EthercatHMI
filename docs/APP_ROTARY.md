@@ -28,7 +28,13 @@ Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chư
   - **HX:** trả lời được lệnh đọc trạng thái 0x8080;
   - **HXN** (dòng G): stall lệnh đó.
 - Lệnh khởi tạo vendor, reset pipe, tắt flow control, SET_LINE_CODING (0x20), DTR và RTS lấy theo driver mã nguồn mở (Linux `drivers/usb/serial/pl2303.c`). Trong repo không có datasheet của Prolific.
-- Cáp thử ngày 2026-11-28 là 067b:23a3, bcdDevice 0305: dòng G, được nhận là HXN. Khởi tạo và SET_LINE_CODING thành công. Khi mở, log có `USBH: Dev 2 EP 0 STALL` và `cdc_acm_host_send_custom_request ... Control transfer error`: đó là lệnh dò loại chip bị stall đúng như dự kiến. Chưa kiểm tra dữ liệu nhận về (cần nối vòng TX–RX hoặc thiết bị thật). Cáp HX đời cũ chưa thử; cáp PL2303 "nhái" (HXA giả) có thể không chạy.
+- Hai cáp đã thử ngày 2026-11-28, cả hai bcdDevice 0305, dòng G, được nhận là HXN: 067b:23a3 (PL2303GC) và 067b:23c3 (PL2303GT). Khởi tạo, SET_LINE_CODING và đọc lại (`usb info <slot>`) đều đúng; thanh ghi flow control đọc được 0xFF (không dùng flow control).
+  - Khi mở, log có `USBH: Dev N EP 0 STALL` và `cdc_acm_host_send_custom_request ... Control transfer error`. Đó là lệnh dò loại chip bị stall, đúng như dự kiến.
+  - Cáp HX đời cũ chưa thử. Cáp PL2303 "nhái" (HXA giả) có thể không chạy.
+- **Lỗi transfer của cáp 23c3:** cứ khoảng 15–40 s, có khi dày hơn, cáp này lại báo lỗi bulk IN (`status 1`), ở cổng hub nào cũng vậy. Cáp 23a3 trên cùng hub không lỗi lần nào. Nguyên nhân chưa rõ.
+  - Driver CDC-ACM ngừng nhận sau một lỗi như vậy (`in_xfer_cb()` không gửi lại yêu cầu nhận). Vì vậy `usb_ser` đóng cáp rồi mở pipe mới sau khoảng 22 ms, không gửi lệnh nào vào chip: chip vẫn giữ line coding, và slot cùng `gen` vẫn giữ nguyên.
+  - Mỗi lỗi làm mất phần dữ liệu đang truyền lúc đó. Với đầu đo hay PLC thì một lần đọc thất bại, rồi lần đọc sau chạy bình thường.
+  - `usb_serial_set_line()` chỉ gửi SET_LINE_CODING khi giá trị đổi, như driver Linux làm. Riêng việc này không hết lỗi.
 
 ## 3. Nhận vai trò từng cáp
 
@@ -77,6 +83,10 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 | Lệnh | Việc |
 |------|------|
 | `usb` | Trạng thái cổng gốc. Mỗi cáp: slot, chip, cổng hub, địa chỉ, line coding, vai trò, byte nhận/gửi |
+| `usb info <slot>` | Bộ đếm, lỗi transfer, số lần mở lại; line coding và flow control đọc lại từ chip |
+| `usb xtest [baud]` | Hai cáp nối chéo TX–RX: gửi 256 byte mỗi chiều ở 9600/19200/38400/115200 và so từng byte |
+| `usb soak [s] [baud]` | Hai cáp nối chéo: khối 64 byte qua lại trong s giây (mặc định 60 s, 115200), đếm khối đúng/thiếu/sai |
+| `usb regs`, `usb trace on\|off` | Thanh ghi cổng gốc; log mỗi thay đổi của cổng gốc |
 | `gauge` | Giá trị và trạng thái đầu đo |
 | `gauge preset [id] [reset]` | Preset (hoặc preset reset) amplifier `id` (mặc định 00) |
 | `gauge raw SR 00 000` | Gửi một dòng lệnh thô (các tham số nối bằng dấu phẩy) |
@@ -87,9 +97,11 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 ## 7. Kiểm thử
 
 - `python firmware/tools/serial_proto_test.py` build `serial_proto` bằng MSVC và chạy với một cổng giả có kịch bản trả lời. Các trường hợp được kiểm: parse giá trị và giá trị đặc biệt, M0/ER/SR/preset, time-out, CRC, exception, sai slave, FC01/06/16. Kết quả ngày 2026-11-28: đạt hết.
-- `ehmi_rotary` build sạch trên IDF 6.1 (2026-11-28). File map cho thấy HCD gọi `__wrap_usb_dwc_hal_init`.
-- Trên board (2026-11-28): FS-only qua hub và mở một cáp PL2303 dòng G đã chạy; cáp gửi được (tx tăng).
-- **Chưa thử:** nhận dữ liệu, hai cáp cùng lúc, rút cắm cáp, DL-RS1A thật, PLC thật.
+- `ehmi_rotary` build sạch trên IDF 6.1 (2026-11-28).
+- Trên board (2026-11-28, board e8:f6:0a:e7:23:1e, hub USB-C ở cổng High Speed, hai cáp PL2303 nối chéo TX–RX):
+  - `usb xtest`: 256/256 byte, không sai byte nào, cả hai chiều, ở 9600, 19200, 38400 và 115200. Thời gian khớp với baud (266 ms ở 9600).
+  - `usb soak 90 115200`: 15281 khối 64 byte đúng, 3 thiếu, 0 sai. Ba khối thiếu ứng với ba lỗi transfer của cáp 23c3, mỗi lỗi một khối.
+- **Chưa thử:** rút cắm cáp khi đang chạy, DL-RS1A thật, PLC thật.
 
 ## 8. Còn mở
 

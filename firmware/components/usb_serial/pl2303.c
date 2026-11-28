@@ -126,6 +126,19 @@ esp_err_t pl2303_set_line(cdc_acm_dev_hdl_t h, uint32_t baud, uint8_t data_bits,
     return cdc_acm_host_send_custom_request(h, RT_CLASS_OUT, CDC_SET_CONTROL_LINE_STATE, 0x0003, 0, 0, NULL);
 }
 
+esp_err_t pl2303_get_line(cdc_acm_dev_hdl_t h, uint8_t lc[7])
+{
+    return cdc_acm_host_send_custom_request(h, 0xA1, 0x21, 0, 0, 7, lc);
+}
+
+esp_err_t pl2303_read_flow(cdc_acm_dev_hdl_t h, pl2303_type_t type, uint8_t *val)
+{
+    if (type == PL2303_TYPE_HXN) {
+        return vread(h, type, HXN_FLOW_REG, val);
+    }
+    return vread(h, type, HX_FLOW_REG | 0x80, val);
+}
+
 const char *pl2303_type_name(pl2303_type_t type)
 {
     switch (type) {

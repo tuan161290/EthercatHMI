@@ -49,16 +49,7 @@ static const char *TAG = "usb_ser";
 #define TRACE_AT_BOOT 0
 #endif
 
-typedef struct {
-    usb_serial_info_t info;
-    cdc_acm_dev_hdl_t hdl;
-    pl2303_type_t type;
-    StreamBufferHandle_t rx;
-    serial_port_t port;
-    uint8_t writers;       /* writes in progress: the handle is not closed under them */
-} slot_t;
-
-typedef enum { EV_NEW, EV_GONE } ev_kind_t;
+typedef enum { EV_NEW, EV_GONE, EV_RECOVER } ev_kind_t;
 
 typedef struct {
     ev_kind_t kind;
@@ -68,7 +59,20 @@ typedef struct {
     uint8_t mps0;
     uint16_t vid, pid, bcd_device;
     cdc_acm_dev_hdl_t hdl; /* EV_GONE */
+    int8_t slot;           /* EV_RECOVER */
 } ev_t;
+
+typedef struct {
+    usb_serial_info_t info;
+    cdc_acm_dev_hdl_t hdl;
+    pl2303_type_t type;
+    StreamBufferHandle_t rx;
+    serial_port_t port;
+    uint8_t writers;       /* writes in progress: the handle is not closed under them */
+    ev_t dev;              /* what the cable was opened with (for a re-open) */
+    bool recovering;       /* being closed and opened again after a transfer error */
+    bool recover_queued;
+} slot_t;
 
 static slot_t s_slot[USB_SERIAL_MAX_PORTS];
 static SemaphoreHandle_t s_lock;
@@ -213,7 +217,7 @@ static int port_write(void *ctx, const uint8_t *data, size_t len, uint32_t timeo
 {
     slot_t *s = ctx;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    cdc_acm_dev_hdl_t h = s->info.open ? s->hdl : NULL;
+    cdc_acm_dev_hdl_t h = (s->info.open && !s->recovering) ? s->hdl : NULL;
     if (h) {
         s->writers++;
     }
@@ -260,6 +264,7 @@ static bool on_rx(const uint8_t *data, size_t len, void *arg)
     size_t n = xStreamBufferSend(s->rx, data, len, 0);
     s->info.rx_bytes += n;
     s->info.rx_dropped += len - n;
+    s->info.rx_events++;
     return true;
 }
 
@@ -273,10 +278,24 @@ static void on_event(const cdc_acm_host_dev_event_data_t *ev, void *arg)
         break;
     }
     case CDC_ACM_HOST_ERROR:
+        /* An error on the bulk IN stops the driver's receive polling (in_xfer_cb() does not
+         * resubmit a failed transfer), so the cable is closed and opened again ("usb_ser").
+         * Not for a gone device or a cancelled transfer: the disconnect event follows. */
+        s->info.errors++;
+        s->info.last_error = ev->data.error;
         ESP_LOGW(TAG, "slot %d: transfer error %d", (int)(s - s_slot), ev->data.error);
+        if (ev->data.error != USB_TRANSFER_STATUS_NO_DEVICE && ev->data.error != USB_TRANSFER_STATUS_CANCELED &&
+            !s->recover_queued) {
+            ev_t e = { .kind = EV_RECOVER, .slot = (int8_t)(s - s_slot) };
+            s->recover_queued = xQueueSend(s_evq, &e, 0) == pdTRUE;
+        }
+        break;
+    case CDC_ACM_HOST_SERIAL_STATE:
+        s->info.state_events++;
+        s->info.serial_state = ev->data.serial_state.val;
         break;
     default:
-        break; /* serial state (the PL2303's interrupt endpoint) */
+        break;
     }
 }
 
@@ -309,22 +328,14 @@ static void on_new_dev(usb_device_handle_t dev)
 /* Open / close ("usb_ser")                                                                    */
 /* ------------------------------------------------------------------------------------------ */
 
-static void open_cable(const ev_t *e)
+/*
+ * Open the cable through the CDC-ACM driver and, unless `pipes_only`, bring the PL2303 up. A
+ * re-open after a transfer error only needs new pipes: the chip keeps its line coding and flow
+ * control, and its start-up sequence would reset the data pipes and drop the bytes it holds.
+ */
+static esp_err_t open_dev(slot_t *s, const ev_t *e, bool pipes_only, pl2303_type_t known,
+                          cdc_acm_dev_hdl_t *h_out, pl2303_type_t *type_out)
 {
-    int idx = -1;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (int i = 0; i < USB_SERIAL_MAX_PORTS; i++) {
-        if (!s_slot[i].info.open && s_slot[i].hdl == NULL) {
-            idx = i;
-            break;
-        }
-    }
-    xSemaphoreGive(s_lock);
-    if (idx < 0) {
-        ESP_LOGW(TAG, "no free slot for the cable at hub port %u", e->hub_port);
-        return;
-    }
-    slot_t *s = &s_slot[idx];
     const cdc_acm_host_open_config_t oc = {
         .vid = e->vid,
         .pid = e->pid,
@@ -341,17 +352,113 @@ static void open_cable(const ev_t *e)
     esp_err_t err = cdc_acm_host_open(&oc, &h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open %04x:%04x at hub port %u: %s", e->vid, e->pid, e->hub_port, esp_err_to_name(err));
-        return;
+        return err;
+    }
+    if (pipes_only) {
+        *h_out = h;
+        *type_out = known;
+        return ESP_OK;
     }
     pl2303_type_t type = pl2303_detect(h, e->dev_class, e->mps0);
     err = pl2303_init(h, type);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "%s init at hub port %u: %s", pl2303_type_name(type), e->hub_port, esp_err_to_name(err));
         cdc_acm_host_close(h);
+        return err;
+    }
+    *h_out = h;
+    *type_out = type;
+    return ESP_OK;
+}
+
+/* Wait until no write runs on the slot (callers have blocked new ones). */
+static void wait_writers(slot_t *s)
+{
+    for (int t = 0; t < 200; t++) { /* 2 s covers any write time-out */
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        uint8_t w = s->writers;
+        xSemaphoreGive(s_lock);
+        if (w == 0) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+/*
+ * After a transfer error: close the cable and open new pipes to it. Keeps the slot and its `gen`,
+ * so the user of the slot keeps its role. Seen on the board (2026-11-28) with a PL2303GT
+ * (067b:23c3) behind the hub, in whichever hub port: a bulk IN transfer error (status 1) every
+ * 15-40 s; the PL2303GC (067b:23a3) on the same hub had none. Linux resubmits after such an error;
+ * the CDC-ACM driver stops receiving instead.
+ */
+static void recover_cable(int idx)
+{
+    slot_t *s = &s_slot[idx];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s->recover_queued = false;
+    cdc_acm_dev_hdl_t h = s->info.open ? s->hdl : NULL;
+    if (h) {
+        s->recovering = true;
+    }
+    const ev_t dev = s->dev;
+    const pl2303_type_t known = s->type;
+    xSemaphoreGive(s_lock);
+    if (h == NULL) {
+        return;
+    }
+    wait_writers(s);
+    cdc_acm_host_close(h);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s->hdl = NULL;
+    xSemaphoreGive(s_lock);
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    cdc_acm_dev_hdl_t nh = NULL;
+    pl2303_type_t type;
+    esp_err_t err = open_dev(s, &dev, true, known, &nh, &type);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (err == ESP_OK) {
+        s->hdl = nh;
+        s->type = type;
+        s->info.recoveries++;
+    } else {
+        s->info.open = false; /* gone: the slot is free again */
+    }
+    s->recovering = false;
+    xSemaphoreGive(s_lock);
+    if (err == ESP_OK) {
+        ESP_LOGW(TAG, "slot %d: re-opened after the transfer error (%lu so far)", idx, (unsigned long)s->info.recoveries);
+    } else {
+        ESP_LOGE(TAG, "slot %d: re-open failed (%s), slot closed", idx, esp_err_to_name(err));
+    }
+}
+
+static void open_cable(const ev_t *e)
+{
+    int idx = -1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < USB_SERIAL_MAX_PORTS; i++) {
+        if (!s_slot[i].info.open && s_slot[i].hdl == NULL) {
+            idx = i;
+            break;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    if (idx < 0) {
+        ESP_LOGW(TAG, "no free slot for the cable at hub port %u", e->hub_port);
+        return;
+    }
+    slot_t *s = &s_slot[idx];
+    cdc_acm_dev_hdl_t h = NULL;
+    pl2303_type_t type;
+    if (open_dev(s, e, false, PL2303_TYPE_HX, &h, &type) != ESP_OK) {
         return;
     }
     port_flush(s);
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    s->dev = *e;
+    s->recover_queued = false;
     s->hdl = h;
     s->type = type;
     usb_serial_info_t *in = &s->info;
@@ -381,16 +488,8 @@ static void close_cable(cdc_acm_dev_hdl_t h)
         if (match) {
             ESP_LOGW(TAG, "slot %d: cable at hub port %u unplugged", i, s->info.hub_port);
             /* No new write starts now that `open` is false; wait for one in progress (its
-             * transfer fails at once on a gone device; 2 s covers any write time-out). */
-            for (int t = 0; t < 200; t++) {
-                xSemaphoreTake(s_lock, portMAX_DELAY);
-                uint8_t w = s->writers;
-                xSemaphoreGive(s_lock);
-                if (w == 0) {
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(10));
-            }
+             * transfer fails at once on a gone device). */
+            wait_writers(s);
             cdc_acm_host_close(h);
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s->hdl = NULL;
@@ -410,6 +509,8 @@ static void usb_ser_task(void *arg)
         }
         if (e.kind == EV_NEW) {
             open_cable(&e);
+        } else if (e.kind == EV_RECOVER) {
+            recover_cable(e.slot);
         } else {
             close_cable(e.hdl);
         }
@@ -474,9 +575,16 @@ esp_err_t usb_serial_set_line(int slot, uint32_t baud, uint8_t data_bits, char p
     ESP_RETURN_ON_FALSE(slot >= 0 && slot < USB_SERIAL_MAX_PORTS && s_lock, ESP_ERR_INVALID_ARG, TAG, "slot %d", slot);
     slot_t *s = &s_slot[slot];
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    cdc_acm_dev_hdl_t h = s->info.open ? s->hdl : NULL;
+    cdc_acm_dev_hdl_t h = (s->info.open && !s->recovering) ? s->hdl : NULL;
+    /* Only when it changes, as Linux's pl2303 driver does: a SET_LINE_CODING while a bulk IN
+     * transfer waits is suspected of the transfer errors seen on the board (2026-11-28). */
+    bool same = s->info.baud == baud && s->info.data_bits == data_bits && s->info.parity == parity &&
+                s->info.stop_bits == stop_bits;
     xSemaphoreGive(s_lock);
     ESP_RETURN_ON_FALSE(h, ESP_ERR_INVALID_STATE, TAG, "slot %d not open", slot);
+    if (same) {
+        return ESP_OK;
+    }
     ESP_RETURN_ON_ERROR(pl2303_set_line(h, baud, data_bits, parity, stop_bits), TAG, "slot %d line", slot);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s->info.baud = baud;
@@ -485,6 +593,41 @@ esp_err_t usb_serial_set_line(int slot, uint32_t baud, uint8_t data_bits, char p
     s->info.stop_bits = stop_bits;
     xSemaphoreGive(s_lock);
     return ESP_OK;
+}
+
+void usb_serial_print_info(int slot)
+{
+    usb_serial_info_t in;
+    if (!usb_serial_info(slot, &in) || !in.open) {
+        printf("slot %d not open\n", slot);
+        return;
+    }
+    slot_t *s = &s_slot[slot];
+    printf("slot %d: %s %04x:%04x bcdDevice %04x, hub port %u\n", slot, in.chip, in.vid, in.pid, in.bcd_device, in.hub_port);
+    printf("  rx %lu bytes in %lu transfers, dropped %lu; tx %lu bytes\n", (unsigned long)in.rx_bytes,
+           (unsigned long)in.rx_events, (unsigned long)in.rx_dropped, (unsigned long)in.tx_bytes);
+    printf("  transfer errors %lu (last status %d), re-opened %lu time(s)\n", (unsigned long)in.errors, in.last_error,
+           (unsigned long)in.recoveries);
+    printf("  line status reports %lu, last 0x%04x (bit 0 DCD, 1 DSR, 2 break, 3 ring, 4 framing, 5 parity, 6 overrun)\n",
+           (unsigned long)in.state_events, in.serial_state);
+    uint8_t lc[7] = { 0 };
+    esp_err_t err = pl2303_get_line(s->hdl, lc);
+    if (err == ESP_OK) {
+        printf("  chip line coding: %lu baud, stop code %u, parity %u, %u data bits (set: %lu %u%c%u)\n",
+               (unsigned long)(lc[0] | lc[1] << 8 | lc[2] << 16 | (uint32_t)lc[3] << 24), lc[4], lc[5], lc[6],
+               (unsigned long)in.baud, in.data_bits, in.parity ? in.parity : '-', in.stop_bits);
+    } else {
+        printf("  GET_LINE_CODING: %s\n", esp_err_to_name(err));
+    }
+    uint8_t flow = 0;
+    err = pl2303_read_flow(s->hdl, s->type, &flow);
+    if (err == ESP_OK) {
+        printf("  flow control register 0x%02x (%s)\n", flow,
+               s->type == PL2303_TYPE_HXN ? ((flow & 0x1C) == 0x1C ? "HXN: none" : (flow & 0x1C) == 0x18 ? "HXN: RTS/CTS" : "HXN: other")
+                                          : ((flow & 0xF0) == 0 ? "HX: none" : "HX: on"));
+    } else {
+        printf("  flow control register: %s\n", esp_err_to_name(err));
+    }
 }
 
 const serial_port_t *usb_serial_port(int slot)

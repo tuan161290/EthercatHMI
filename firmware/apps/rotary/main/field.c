@@ -76,10 +76,15 @@ static bool slot_open(int slot, uint32_t *gen, uint8_t *hub_port)
     return true;
 }
 
+static volatile bool s_hold; /* console "usb xtest" owns the cables: no probing */
+
 /* @return a slot to probe for `role` (marked busy), or -1 */
 static int probe_candidate(role_t role)
 {
     int found = -1;
+    if (s_hold) {
+        return -1;
+    }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (int i = 0; i < USB_SERIAL_MAX_PORTS && found < 0; i++) {
         uint32_t gen;
@@ -445,8 +450,190 @@ static void print_value(int id, const dl_value_t *v)
     }
 }
 
+/*
+ * Send 256 bytes (0..255) from cable `src` and read them on cable `dst` (a null-modem link
+ * between the two). @return bytes received; `bad` = bytes that differ
+ */
+static int xtest_one(int src, int dst, int *bad, int *ms)
+{
+    const serial_port_t *ps = usb_serial_port(src), *pd = usb_serial_port(dst);
+    uint8_t tx[256], rx[256];
+    for (int i = 0; i < 256; i++) {
+        tx[i] = (uint8_t)i;
+    }
+    pd->flush_rx(pd->ctx);
+    ps->flush_rx(ps->ctx);
+    int64_t t0 = esp_timer_get_time();
+    if (ps->write(ps->ctx, tx, sizeof tx, 2000) != 0) {
+        *bad = 0;
+        *ms = 0;
+        return -1;
+    }
+    int got = 0;
+    while (got < (int)sizeof rx) {
+        int r = pd->read(pd->ctx, rx + got, sizeof rx - (size_t)got, 500);
+        if (r <= 0) {
+            break;
+        }
+        got += r;
+    }
+    *ms = (int)((esp_timer_get_time() - t0) / 1000);
+    *bad = 0;
+    for (int i = 0; i < got; i++) {
+        *bad += rx[i] != tx[i];
+    }
+    return got;
+}
+
+static int soak(const int slots[2], int seconds, uint32_t baud);
+
+/*
+ * Console "usb xtest [baud]" (two cables wired TX-RX / RX-TX, both directions, several rates)
+ * and "usb soak [s] [baud]": hold the probing while the test owns both cables.
+ */
+static int cmd_xtest(int argc, char **argv)
+{
+    int slots[2], n = 0;
+    for (int i = 0; i < USB_SERIAL_MAX_PORTS && n < 2; i++) {
+        usb_serial_info_t in;
+        if (usb_serial_info(i, &in) && in.open) {
+            slots[n++] = i;
+        }
+    }
+    if (n < 2) {
+        printf("need two open cables (found %d)\n", n);
+        return 1;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool in_use = false;
+    for (int k = 0; k < 2; k++) {
+        in_use |= s_role[slots[k]].role != ROLE_NONE;
+    }
+    xSemaphoreGive(s_lock);
+    if (in_use) {
+        printf("a cable is in use as gauge or PLC; unplug that device first\n");
+        return 1;
+    }
+    s_hold = true;
+    /* Let a probe in progress finish (each takes at most about a second). */
+    for (int t = 0; t < 300; t++) {
+        bool busy = false;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        for (int k = 0; k < 2; k++) {
+            busy |= s_role[slots[k]].busy;
+        }
+        xSemaphoreGive(s_lock);
+        if (!busy) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    if (strcmp(argv[1], "soak") == 0) {
+        int secs = argc >= 3 ? atoi(argv[2]) : 60;
+        uint32_t baud = argc >= 4 ? (uint32_t)strtoul(argv[3], NULL, 0) : 115200;
+        int r = soak(slots, secs > 0 ? secs : 60, baud ? baud : 115200);
+        s_hold = false;
+        return r;
+    }
+
+    static const uint32_t rates[] = { 9600, 19200, 38400, 115200 };
+    uint32_t one = argc >= 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0;
+    int fails = 0;
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        uint32_t baud = one ? one : rates[r];
+        for (int k = 0; k < 2; k++) {
+            if (usb_serial_set_line(slots[k], baud, 8, 'N', 1) != ESP_OK) {
+                printf("slot %d: line coding %lu refused\n", slots[k], (unsigned long)baud);
+                fails++;
+            }
+        }
+        for (int dir = 0; dir < 2; dir++) {
+            int src = slots[dir], dst = slots[1 - dir], bad, ms;
+            int got = xtest_one(src, dst, &bad, &ms);
+            bool ok = got == 256 && bad == 0;
+            fails += !ok;
+            printf("%6lu 8N1  slot %d -> slot %d: %s  %d/256 bytes, %d wrong, %d ms\n", (unsigned long)baud, src, dst,
+                   ok ? "OK  " : "FAIL", got < 0 ? 0 : got, bad, ms);
+        }
+        if (one) {
+            break;
+        }
+    }
+    s_hold = false; /* the probes set their own line coding again */
+    printf("%s\n", fails ? "cross test FAILED" : "cross test passed");
+    return fails ? 1 : 0;
+}
+
+/*
+ * Console "usb soak <s> [baud]": 64-byte blocks back and forth over the two cross-wired cables
+ * for <s> seconds; counts blocks that arrived whole, short or wrong, and the transfer errors and
+ * re-opens on each cable meanwhile. Run from cmd_xtest(), which holds the probing.
+ */
+static int soak(const int slots[2], int seconds, uint32_t baud)
+{
+    usb_serial_info_t before[2], after[2];
+    for (int k = 0; k < 2; k++) {
+        (void)usb_serial_set_line(slots[k], baud, 8, 'N', 1);
+        (void)usb_serial_info(slots[k], &before[k]);
+    }
+    const uint32_t wait_ms = 64u * 10u * 1000u / baud + 200u;
+    uint32_t ok = 0, short_ = 0, wrong = 0, seq = 0;
+    int64_t end = esp_timer_get_time() + (int64_t)seconds * 1000000;
+    while (esp_timer_get_time() < end) {
+        int src = slots[seq & 1], dst = slots[(seq & 1) ^ 1];
+        const serial_port_t *ps = usb_serial_port(src), *pd = usb_serial_port(dst);
+        uint8_t tx[64], rx[64];
+        for (int i = 0; i < 64; i++) {
+            tx[i] = (uint8_t)(seq * 7 + i);
+        }
+        pd->flush_rx(pd->ctx);
+        if (ps->write(ps->ctx, tx, sizeof tx, 1000) != 0) {
+            short_++;
+            seq++;
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        int got = 0;
+        int64_t t_end = esp_timer_get_time() + (int64_t)wait_ms * 1000;
+        while (got < 64 && esp_timer_get_time() < t_end) {
+            int r = pd->read(pd->ctx, rx + got, sizeof rx - (size_t)got, 20);
+            if (r > 0) {
+                got += r;
+            }
+        }
+        if (got < 64) {
+            short_++;
+        } else if (memcmp(tx, rx, 64) != 0) {
+            wrong++;
+        } else {
+            ok++;
+        }
+        seq++;
+    }
+    for (int k = 0; k < 2; k++) {
+        (void)usb_serial_info(slots[k], &after[k]);
+    }
+    printf("%lu bit/s, %d s: %lu blocks OK, %lu short, %lu wrong\n", (unsigned long)baud, seconds,
+           (unsigned long)ok, (unsigned long)short_, (unsigned long)wrong);
+    for (int k = 0; k < 2; k++) {
+        printf("  slot %d (%04x:%04x): %lu transfer errors, %lu re-opens\n", slots[k], after[k].vid, after[k].pid,
+               (unsigned long)(after[k].errors - before[k].errors),
+               (unsigned long)(after[k].recoveries - before[k].recoveries));
+    }
+    return (short_ || wrong) ? 1 : 0;
+}
+
 static int cmd_usb(int argc, char **argv)
 {
+    if (argc >= 2 && (strcmp(argv[1], "xtest") == 0 || strcmp(argv[1], "soak") == 0)) {
+        return cmd_xtest(argc, argv);
+    }
+    if (argc >= 3 && strcmp(argv[1], "info") == 0) {
+        usb_serial_print_info(atoi(argv[2]));
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "regs") == 0) {
         usb_serial_print_regs();
         return 0;
@@ -579,7 +766,7 @@ static int cmd_plc(int argc, char **argv)
 static void register_commands(void)
 {
     const esp_console_cmd_t cmds[] = {
-        { .command = "usb", .help = "USB-RS232 cables: slot, chip, hub port, line settings, role | regs | trace on|off", .func = cmd_usb },
+        { .command = "usb", .help = "USB-RS232 cables: slot, chip, hub port, line settings, role | info <slot> | xtest [baud] | soak [s] [baud] | regs | trace on|off", .func = cmd_usb },
         { .command = "gauge", .help = "Height gauge (DL-RS1A): values | preset [id] [reset] | raw <cmd> [args]", .func = cmd_gauge },
         { .command = "plc", .help = "PLC (Modbus RTU): status | r <addr> [n] | w <addr> <val>", .func = cmd_plc },
     };

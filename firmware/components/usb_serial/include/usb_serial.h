@@ -43,6 +43,12 @@ typedef struct {
     char parity;           /*!< 'N', 'E', 'O' */
     uint8_t stop_bits;
     uint32_t rx_bytes, tx_bytes, rx_dropped;
+    uint32_t rx_events;    /*!< Bulk IN transfers with data */
+    uint32_t errors;       /*!< Transfer errors reported by the CDC-ACM driver */
+    int last_error;        /*!< usb_transfer_status_t of the last one */
+    uint32_t recoveries;   /*!< Re-opens after a transfer error */
+    uint32_t state_events; /*!< Line status reports from the interrupt endpoint */
+    uint16_t serial_state; /*!< Last of them (CDC SERIAL_STATE bitmap: DCD, DSR, break, ring, framing, parity, overrun) */
 } usb_serial_info_t;
 
 /**
@@ -63,6 +69,9 @@ const serial_port_t *usb_serial_port(int slot);
 
 /** Root port state for the console: "FS only", "HS" ... */
 const char *usb_serial_root_text(void);
+
+/** Print a cable's counters and what the chip reports: line coding read back, flow control register. */
+void usb_serial_print_info(int slot);
 
 /** Print the HS USB core's port registers (console "usb regs"). */
 void usb_serial_print_regs(void);

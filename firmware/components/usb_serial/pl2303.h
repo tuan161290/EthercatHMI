@@ -33,3 +33,9 @@ esp_err_t pl2303_init(cdc_acm_dev_hdl_t h, pl2303_type_t type);
 esp_err_t pl2303_set_line(cdc_acm_dev_hdl_t h, uint32_t baud, uint8_t data_bits, char parity, uint8_t stop_bits);
 
 const char *pl2303_type_name(pl2303_type_t type);
+
+/** GET_LINE_CODING (CDC request 0x21): dwDTERate LE, bCharFormat, bParityType, bDataBits. */
+esp_err_t pl2303_get_line(cdc_acm_dev_hdl_t h, uint8_t lc[7]);
+
+/** Flow control register as the chip holds it (HX: register 0, HXN: register 0x0A). */
+esp_err_t pl2303_read_flow(cdc_acm_dev_hdl_t h, pl2303_type_t type, uint8_t *val);
