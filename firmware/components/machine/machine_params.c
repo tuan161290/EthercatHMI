@@ -44,8 +44,8 @@ static float clampf(float v, float lo, float hi)
 
 /* ---- Timers ---- */
 
-/* Generic until the machine sequence is known: rename here, keep the order (stored by index). */
-static const machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
+/* Generic until an app names them (machine_timers_define()); stored by index. */
+static machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
     {"Timer 1", 0, 60000, 1000}, {"Timer 2", 0, 60000, 1000}, {"Timer 3", 0, 60000, 1000},
     {"Timer 4", 0, 60000, 1000}, {"Timer 5", 0, 60000, 1000}, {"Timer 6", 0, 60000, 1000},
     {"Timer 7", 0, 60000, 1000}, {"Timer 8", 0, 60000, 1000},
@@ -58,6 +58,8 @@ typedef struct {
 } timers_blob_t;
 
 static uint32_t s_timer_ms[MACHINE_TIMER_COUNT];
+static bool s_timers_stored;   /* a "timers" record was loaded */
+static uint32_t s_timer_loaded[MACHINE_TIMER_COUNT];
 
 static uint32_t clamp_timer(int i, uint32_t ms)
 {
@@ -70,8 +72,20 @@ void machine_timers_init(void)
     timers_blob_t b;
     const bool ok = machine_store_load("timers", &b, sizeof(b)) == ESP_OK && b.version == BLOB_VERSION;
     lock();
+    s_timers_stored = ok;
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
+        s_timer_loaded[i] = ok && i < b.n ? b.ms[i] : s_timer_defs[i].def_ms;
         s_timer_ms[i] = ok && i < b.n ? clamp_timer(i, b.ms[i]) : s_timer_defs[i].def_ms;
+    }
+    unlock();
+}
+
+void machine_timers_define(const machine_timer_def_t defs[MACHINE_TIMER_COUNT])
+{
+    lock();
+    for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
+        s_timer_defs[i] = defs[i];
+        s_timer_ms[i] = s_timers_stored ? clamp_timer(i, s_timer_loaded[i]) : defs[i].def_ms;
     }
     unlock();
 }

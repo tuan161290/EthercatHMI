@@ -15,7 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "ecat_axis.h"
+#include "rotary_io.h"
 #include "machine_alarm.h"
 #include "usb_serial.h"
 
@@ -53,7 +53,6 @@ typedef struct {
 static SemaphoreHandle_t s_lock;
 static slot_role_t s_role[USB_SERIAL_MAX_PORTS];
 static EXT_RAM_BSS_ATTR field_status_t s_st;
-static EXT_RAM_BSS_ATTR ecat_axes_status_t s_axes;
 static QueueHandle_t s_gauge_q, s_plc_q;
 static SemaphoreHandle_t s_rq_done;
 
@@ -263,6 +262,7 @@ static void gauge_task(void *arg)
             s_st.n_values = n < DL_RS1A_MAX_UNITS ? n : DL_RS1A_MAX_UNITS;
             memcpy(s_st.values, vals, sizeof(dl_value_t) * (size_t)s_st.n_values);
             s_st.gauge_time_us = esp_timer_get_time();
+            s_st.gauge_seq++;
         } else {
             s_st.gauge_fails++;
         }
@@ -287,27 +287,56 @@ static esp_err_t plc_line(int slot)
                                CONFIG_ROTARY_PLC_PARITY[0], CONFIG_ROTARY_PLC_STOP_BITS);
 }
 
-/* Provisional write image (Kconfig ROTARY_PLC_WRITE_COUNT help) until the PLC's map is known. */
+/* The write block as the sequence set it last (rotary_io.h); the heartbeat is set here. */
+static uint16_t s_plc_out[FIELD_PLC_WRITE_MAX];
+
+void field_plc_write(const uint16_t *w, int n)
+{
+    if (n > FIELD_PLC_WRITE_MAX) {
+        n = FIELD_PLC_WRITE_MAX;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(s_plc_out, w, sizeof(uint16_t) * (size_t)n);
+    xSemaphoreGive(s_lock);
+}
+
+/*
+ * Outputs as single coils (FC05): coil CONFIG_ROTARY_PLC_COIL_ADDR + n = M000n with the XG5000
+ * "Bit write area" at M0000, and the PLC's MOV M000 P002 puts M000n on output P002n. Only the
+ * bits that changed go out, all 16 after a (re)connection (`full`), and one more bit in turn
+ * each exchange so a coil changed by something else is put right within 16 exchanges.
+ */
+static uint16_t s_coils_sent;
+static uint8_t s_coil_rr;
+
+static mb_err_t plc_coils(modbus_rtu_t *mb, bool full)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const uint16_t want = s_plc_out[RIO_W_OUTPUTS];
+    xSemaphoreGive(s_lock);
+    uint16_t mask = full ? 0xFFFF : (uint16_t)(want ^ s_coils_sent);
+    mask |= (uint16_t)(1u << s_coil_rr);
+    s_coil_rr = (uint8_t)((s_coil_rr + 1) & 15);
+    for (int bit = 0; bit < 16; bit++) {
+        if (!(mask & (1u << bit))) {
+            continue;
+        }
+        const bool on = want & (1u << bit);
+        mb_err_t err = mb_write_coil(mb, CONFIG_ROTARY_PLC_SLAVE, (uint16_t)(CONFIG_ROTARY_PLC_COIL_ADDR + bit), on);
+        if (err != MB_OK) {
+            return err;
+        }
+        s_coils_sent = on ? (uint16_t)(s_coils_sent | (1u << bit)) : (uint16_t)(s_coils_sent & ~(1u << bit));
+    }
+    return MB_OK;
+}
+
 static void plc_image(uint16_t *w, uint16_t heartbeat)
 {
-    memset(w, 0, 8 * sizeof(uint16_t));
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool g_ok = s_st.gauge_ok && s_st.n_values > 0;
-    dl_value_t v0 = s_st.values[0];
+    memcpy(w, s_plc_out, sizeof s_plc_out);
     xSemaphoreGive(s_lock);
-    int32_t gv = (g_ok && v0.state == DL_VAL_OK) ? v0.value : 0;
-    w[0] = (uint16_t)((uint32_t)gv >> 16);
-    w[1] = (uint16_t)gv;
-    w[2] = g_ok ? v0.state : 0x10; /* 0 OK, 1-5 dl_val_state_t, 0x10 gauge not answering */
-    w[3] = heartbeat;
-    ecat_axes_read(&s_axes);
-    if (s_axes.n_axes > 0) {
-        const ecat_axis_status_t *a = &s_axes.axis[0];
-        w[4] = (uint16_t)((uint32_t)a->position >> 16);
-        w[5] = (uint16_t)a->position;
-        w[6] = (uint16_t)((a->enabled ? 1 : 0) | (a->busy ? 2 : 0) | (a->homed ? 4 : 0) |
-                          (a->error != ECAT_AXERR_NONE ? 8 : 0));
-    }
+    w[RIO_W_HEARTBEAT] = heartbeat;
 }
 
 static void plc_request(modbus_rtu_t *mb, rq_t *rq)
@@ -336,6 +365,7 @@ static void plc_task(void *arg)
     int fails = 0;
     int64_t bad_since = 0;
     uint16_t heartbeat = 0;
+    int coil_slot = -1; /* cable the 16 coils were last written on in full */
     uint16_t regs[FIELD_PLC_READ_MAX];
     for (;;) {
         if (slot >= 0 && !role_valid(slot, ROLE_PLC)) {
@@ -347,6 +377,7 @@ static void plc_task(void *arg)
             s_st.plc_slot = -1;
             s_st.plc_ok = false;
             xSemaphoreGive(s_lock);
+            coil_slot = -1; /* write all 16 coils once the PLC is found again */
             int c = probe_candidate(ROLE_PLC);
             if (c >= 0) {
                 mb.port = usb_serial_port(c);
@@ -385,9 +416,13 @@ static void plc_task(void *arg)
 
         mb_err_t err = mb_read_holding(&mb, CONFIG_ROTARY_PLC_SLAVE, CONFIG_ROTARY_PLC_READ_ADDR,
                                        CONFIG_ROTARY_PLC_READ_COUNT, regs);
+        if (err == MB_OK) {
+            err = plc_coils(&mb, slot != coil_slot);
+            coil_slot = err == MB_OK ? slot : -1;
+        }
 #if CONFIG_ROTARY_PLC_WRITE_COUNT > 0
         if (err == MB_OK) {
-            uint16_t w[8];
+            uint16_t w[FIELD_PLC_WRITE_MAX];
             plc_image(w, ++heartbeat);
             err = mb_write_registers(&mb, CONFIG_ROTARY_PLC_SLAVE, CONFIG_ROTARY_PLC_WRITE_ADDR,
                                      CONFIG_ROTARY_PLC_WRITE_COUNT, w);
@@ -406,6 +441,7 @@ static void plc_task(void *arg)
         if (err == MB_OK) {
             memcpy(s_st.plc_regs, regs, sizeof(uint16_t) * CONFIG_ROTARY_PLC_READ_COUNT);
             s_st.plc_time_us = esp_timer_get_time();
+            s_st.plc_seq++;
         } else {
             s_st.plc_fails++;
         }

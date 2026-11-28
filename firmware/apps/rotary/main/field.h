@@ -18,7 +18,8 @@
 #include "dl_rs1a.h"
 #include "modbus_rtu.h"
 
-#define FIELD_PLC_READ_MAX 32
+#define FIELD_PLC_READ_MAX  32
+#define FIELD_PLC_WRITE_MAX 8
 
 typedef struct {
     /* Gauge */
@@ -30,6 +31,7 @@ typedef struct {
     int n_values;
     dl_value_t values[DL_RS1A_MAX_UNITS];
     int64_t gauge_time_us;   /*!< esp_timer time of `values` */
+    uint32_t gauge_seq;      /*!< Incremented by every read that answered: a new `values` */
     uint32_t gauge_reads, gauge_fails;
     /* PLC */
     int plc_slot;
@@ -39,6 +41,7 @@ typedef struct {
     uint8_t plc_exception;
     uint16_t plc_regs[FIELD_PLC_READ_MAX]; /*!< From CONFIG_ROTARY_PLC_READ_ADDR */
     int64_t plc_time_us;
+    uint32_t plc_seq;        /*!< Incremented by every exchange that answered: a new `plc_regs` */
     uint32_t plc_exchanges, plc_fails;
 } field_status_t;
 
@@ -46,3 +49,9 @@ typedef struct {
 void field_start(void);
 
 void field_read(field_status_t *out);
+
+/**
+ * Set the block written to the PLC at every exchange (rotary_io.h, RIO_W_*; the first
+ * CONFIG_ROTARY_PLC_WRITE_COUNT words go out). The heartbeat word is overwritten by the PLC task.
+ */
+void field_plc_write(const uint16_t *w, int n);

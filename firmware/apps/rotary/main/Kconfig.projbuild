@@ -30,7 +30,10 @@ menu "Rotary app"
     menu "PLC (Modbus RTU, this board is the master)"
         config ROTARY_PLC_BAUD
             int "Baud rate"
-            default 9600
+            default 38400
+            help
+                Must match the XBM-DN32S built-in RS-232C channel (XG5000 Cnet basic parameters,
+                channel 1, "Modbus RTU server"): 1200-115200 bit/s (XGB Cnet I/F manual 4.3.1).
 
         config ROTARY_PLC_DATA_BITS
             int "Data bits"
@@ -59,7 +62,7 @@ menu "Rotary app"
         config ROTARY_PLC_POLL_MS
             int "Exchange interval (ms)"
             range 10 10000
-            default 100
+            default 50
 
         config ROTARY_PLC_READ_ADDR
             int "First holding register read from the PLC (0-based: 0 = 40001)"
@@ -68,24 +71,33 @@ menu "Rotary app"
 
         config ROTARY_PLC_READ_COUNT
             int "Holding registers read from the PLC each exchange"
-            range 1 32
-            default 8
+            range 3 32
+            default 3
+            help
+                At least the 3 words of rotary_io.h (inputs, PLC heartbeat, output echo).
+
+        config ROTARY_PLC_COIL_ADDR
+            int "First coil of the outputs (0-based)"
+            range 0 65520
+            default 0
+            help
+                The 16 outputs go out as single coils (FC05) from this address: with the XG5000
+                Modbus "Bit write area" at M0000, coil n is M000n, and the PLC's MOV M000 P002
+                puts it on output P002n.
 
         config ROTARY_PLC_WRITE_ADDR
             int "First holding register written to the PLC (0-based)"
             range 0 65535
-            default 100
+            default 10
 
         config ROTARY_PLC_WRITE_COUNT
-            int "Holding registers written to the PLC each exchange (0 = write nothing)"
+            int "Holding registers written to the PLC each exchange (0 = none)"
             range 0 8
             default 0
             help
-                Provisional layout until the PLC's register map is known (field.c, plc_image()):
-                +0/+1 gauge ID 00 value (int32, 0.0001 mm, high word first), +2 gauge state,
-                +3 heartbeat, +4/+5 AX1 position (int32, drive units, high word first),
-                +6 AX1 bits (0 enabled, 1 busy, 2 homed, 3 error), +7 reserved.
-                0 by default: never write into a PLC whose map is unknown.
+                Optional, besides the output coils: the 5 words of rotary_io.h (outputs, board
+                heartbeat, result, max - min in um, cycle counter) from ROTARY_PLC_WRITE_ADDR,
+                for a PLC program that wants them (a watchdog on the heartbeat, say).
     endmenu
 
 endmenu

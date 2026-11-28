@@ -3,14 +3,16 @@
  * pages, topology, alarms), plus a Keyence DL-RS1A height gauge and a Modbus RTU PLC on two
  * PL2303 USB-RS232 cables behind a hub on the HS USB port (field.c).
  *
- * The machine sequence is not written yet.
+ * The machine sequence (seq.c): two-hand start, four check positions, OK/NG on max - min height.
  */
 
 #include "app_core.h"
 #include "field.h"
+#include "seq.h"
 
 void app_main(void)
 {
     app_core_start(); /* first: the HMI takes its internal RAM before anything else */
     field_start();
+    seq_start();
 }

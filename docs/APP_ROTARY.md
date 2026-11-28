@@ -7,7 +7,7 @@ App `firmware/apps/rotary` (project `ehmi_rotary`, build ở `<ổ>:\esp\build\e
 - **PLC:** Modbus RTU, board là master, nối qua cáp USB-RS232 thứ hai.
 - Hai cáp (chip Prolific PL2303) cắm vào một hub USB, hub cắm vào cổng **USB3 "High Speed" Type-C** (HS OTG). Cổng USB2 "Full Speed" vẫn để nạp firmware và mở console như cũ.
 
-Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chưa có (xem mục 6).
+Chu trình máy, IO list PLC XBM-DN32S và bảng địa chỉ Modbus ở `docs/ROTARY_CYCLE_IO.md`. Chưa có trang HMI riêng: kết quả xem bằng console `seq` và đèn của PLC.
 
 ## 1. Hub USB và Full Speed
 
@@ -67,16 +67,8 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 - `components/serial_proto/modbus_rtu.c` hỗ trợ FC01, 02, 03, 04, 05, 06 và 16.
 - Request gửi đi trong một lần ghi. Câu trả lời được đọc đến đúng độ dài mà function code cho biết, không đo khoảng lặng 3,5 ký tự (USB chỉ chia thời gian theo frame 1 ms). Giữa hai giao dịch có nghỉ 5 ms.
 - Địa chỉ đánh số từ 0: holding register 40001 là địa chỉ 0.
-- Kconfig `Rotary app › PLC`: baud, data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ, khối đọc (`READ_ADDR`/`READ_COUNT`) và khối ghi (`WRITE_ADDR`/`WRITE_COUNT`).
-- **Mặc định không ghi gì vào PLC** (`WRITE_COUNT = 0`), vì bảng thanh ghi chưa có. Bố cục ghi tạm thời (`field.c`, `plc_image()`):
-
-| Offset | Nội dung |
-|--------|----------|
-| +0/+1 | giá trị đầu đo ID 00 (int32, 0,0001 mm, word cao trước) |
-| +2 | trạng thái đầu đo |
-| +3 | heartbeat |
-| +4/+5 | vị trí AX1 (int32, đơn vị drive, word cao trước) |
-| +6 | bit trục AX1: 0 enabled, 1 busy, 2 homed, 3 error |
+- Kconfig `Rotary app › PLC`: baud (mặc định 38400), data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ trao đổi (mặc định 50 ms), khối đọc (`READ_ADDR`/`READ_COUNT`, mặc định D0000–D0002), coil đầu ra (`COIL_ADDR`, mặc định M0000) và khối ghi tùy chọn (`WRITE_ADDR`/`WRITE_COUNT`, mặc định không ghi).
+- Bảng địa chỉ và chương trình PLC: `docs/ROTARY_CYCLE_IO.md` mục 4–5.
 
 ## 6. Console
 
@@ -93,6 +85,11 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 | `plc` | Trạng thái PLC và các thanh ghi đọc được mỗi chu kỳ |
 | `plc r <addr> [n]` | Đọc n holding register (FC03) |
 | `plc w <addr> <val>` | Ghi một holding register (FC06) |
+| `seq` | Trạng thái chu trình, H1–H4, ΔH, kết quả, bộ đếm, word IO |
+| `seq start\|stop\|reset` | Như các nút (start bỏ qua kiểm tra hai nút) |
+| `seq cfg [...]` | Cài đặt và timer của chu trình (`docs/ROTARY_CYCLE_IO.md` mục 2) |
+| `seq out <hex>\|off` | Thử đầu ra khi máy đứng yên |
+| `seq count reset` | Xóa bộ đếm OK/NG |
 
 ## 7. Kiểm thử
 
@@ -106,7 +103,7 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 
 ## 8. Còn mở
 
-- Model và hãng PLC, bảng thanh ghi, ai ra lệnh cho ai (PLC ra lệnh đo hay board tự chạy trình tự).
-- Trình tự máy: quay đến những góc nào, đo ở đâu, xử lý kết quả ra sao.
-- Trang HMI cho đầu đo và PLC. `app_core` chưa có chỗ để app thêm trang riêng.
+- Chạy chu trình với trục, đầu đo và PLC thật (chưa chạy lần nào).
+- Dung sai thật của chi tiết (mặc định tạm 0,0200 mm); có dùng xi lanh nhấc đầu đo, cảm biến phôi, cửa che hay không.
+- Trang HMI cho chu trình (H1–H4, ΔH, OK/NG, bộ đếm, cài đặt). `app_core` chưa có chỗ để app thêm trang riêng, và Main page chưa được nối vào logic máy.
 - Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

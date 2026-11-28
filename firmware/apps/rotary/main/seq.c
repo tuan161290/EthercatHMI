@@ -1,0 +1,1070 @@
+/*
+ * Machine sequence of the rotary app (seq.h).
+ *
+ * One task on core 0 runs every SEQ_PERIOD_MS: it reads the PLC inputs and the gauge (field.c)
+ * and the axis status (ecat_axis.h), steps the state machine, and sets the PLC outputs.
+ *
+ * Timers (Settings > Time): T01 two-hand window, T02 settle before reading, T03 move time-out,
+ * T04 NG buzzer, T05 probe cylinder time-out, T06 PLC heartbeat time-out, T07 homing time-out,
+ * T08 reading time-out.
+ */
+
+#include "seq.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "esp_attr.h"
+#include "esp_console.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "ecat_axis.h"
+#include "field.h"
+#include "machine_alarm.h"
+#include "machine_params.h"
+#include "machine_store.h"
+#include "rotary_io.h"
+
+static const char *TAG = "seq";
+
+#define SEQ_PERIOD_MS   20
+#define SEQ_PRIO        3
+#define CFG_KEY         "rot_cfg"
+#define CNT_KEY         "rot_cnt"
+#define CFG_VERSION     1
+#define CNT_SAVE_EVERY  10      /* cycles between two saves of the counters */
+#define DEFAULT_UPR     10000u  /* units per revolution when the drive reports none (as hmi_axis.c) */
+#define ENABLE_TIMEOUT_MS 3000
+#define MOVE_MIN_MS     60      /* before a move can count as done (the status may still be the old one) */
+
+enum { T_TWOHAND, T_SETTLE, T_MOVE, T_BUZZER, T_CYL, T_PLC_HB, T_HOME, T_READ };
+
+static const machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
+    { "Two-hand window", 100, 2000, 500 },
+    { "Settle before reading", 0, 10000, 300 },
+    { "Move time-out", 500, 60000, 10000 },
+    { "NG buzzer", 0, 10000, 2000 },
+    { "Probe cylinder time-out", 100, 10000, 2000 },
+    { "PLC heartbeat time-out", 200, 10000, 1000 },
+    { "Homing time-out", 1000, 60000, 30000 },
+    { "Reading time-out", 200, 10000, 2000 },
+};
+
+typedef enum {
+    ST_IDLE,          /* NOT_READY or READY */
+    ST_ENABLE,
+    ST_HOME,
+    ST_PROBE_UP_FIRST,
+    ST_MOVE,
+    ST_PROBE_DOWN,
+    ST_SETTLE,
+    ST_READ,
+    ST_PROBE_UP,
+    ST_RETURN,
+    ST_PROBE_UP_LAST,
+    ST_STOP,          /* operator stop: decelerate, probe up */
+    ST_ALARM,
+} step_t;
+
+static const char *const s_step_text[] = {
+    [ST_IDLE] = "Idle",
+    [ST_ENABLE] = "Servo on",
+    [ST_HOME] = "Homing",
+    [ST_PROBE_UP_FIRST] = "Probe up",
+    [ST_MOVE] = "Moving to check position",
+    [ST_PROBE_DOWN] = "Probe down",
+    [ST_SETTLE] = "Settling",
+    [ST_READ] = "Reading height",
+    [ST_PROBE_UP] = "Probe up",
+    [ST_RETURN] = "Back to P01",
+    [ST_PROBE_UP_LAST] = "Probe up",
+    [ST_STOP] = "Stopping",
+    [ST_ALARM] = "Alarm",
+};
+
+typedef struct {
+    uint16_t version;
+    uint16_t reserved;
+    uint32_t total, ok, ng;
+} counters_t;
+
+/* Console requests */
+static volatile bool s_req_start, s_req_stop, s_req_reset;
+static volatile int32_t s_force_out = -1; /* "seq out": output word while idle, -1 = off */
+
+static SemaphoreHandle_t s_lock;
+static seq_cfg_t s_cfg;
+static EXT_RAM_BSS_ATTR seq_status_t s_pub;      /* what seq_read() returns */
+static EXT_RAM_BSS_ATTR ecat_axes_status_t s_axes;
+static EXT_RAM_BSS_ATTR field_status_t s_field;
+static EXT_RAM_BSS_ATTR machine_points_t s_pts;
+
+/* State of the task */
+static step_t s_step;
+static int64_t s_t_step;        /* when s_step was entered, us */
+static int s_point;             /* 0..3 */
+static int32_t s_target;        /* drive units of the move in progress */
+static bool s_seen_moving;
+static int s_axis = -1;         /* index into s_axes.axis[] */
+static int64_t s_cycle_t0;
+static uint32_t s_unsaved;      /* cycles since the counters were saved */
+static int64_t s_buzz_until;
+static bool s_probe_down;       /* valve output */
+static uint32_t s_read_seq;     /* field gauge_seq at the last sample */
+static int s_read_n;
+static int64_t s_read_sum;
+static const char *s_alarm_code;
+static char s_alarm_title[48], s_alarm_cause[96];
+static bool s_estop_alarm;
+
+/* PLC heartbeat */
+static uint16_t s_plc_hb;
+static int64_t s_plc_hb_t;
+static bool s_plc_hb_used;      /* D0001 was seen to change: the PLC runs a heartbeat */
+
+/* Two-hand */
+static bool s_th_armed;         /* both buttons were released since the last start */
+static int64_t s_th_first;      /* first press of a try, 0 = none */
+
+/* ------------------------------------------------------------------------------------------ */
+/* Settings                                                                                    */
+/* ------------------------------------------------------------------------------------------ */
+
+static void cfg_defaults(seq_cfg_t *c)
+{
+    memset(c, 0, sizeof *c);
+    c->version = CFG_VERSION;
+    strlcpy(c->axis, "AX1", sizeof c->axis);
+    c->tol = 200;           /* 0.0200 mm: a placeholder until the part's tolerance is known */
+    c->lim_lo = -1999999;
+    c->lim_hi = 1999999;
+    c->samples = 3;
+    c->gauge_id = 0;
+    c->flags = SEQ_F_HOME;
+}
+
+void seq_cfg_get(seq_cfg_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_cfg;
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t seq_cfg_set(const seq_cfg_t *cfg)
+{
+    seq_cfg_t c = *cfg;
+    c.version = CFG_VERSION;
+    c.axis[sizeof c.axis - 1] = '\0';
+    c.samples = c.samples < 1 ? 1 : c.samples > 20 ? 20 : c.samples;
+    c.gauge_id = c.gauge_id > 14 ? 14 : c.gauge_id;
+    c.tol = c.tol < 0 ? 0 : c.tol;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_cfg = c;
+    xSemaphoreGive(s_lock);
+    return machine_store_save(CFG_KEY, &c, sizeof c);
+}
+
+static void counters_save(void)
+{
+    counters_t c = { .version = 1 };
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    c.total = s_pub.total;
+    c.ok = s_pub.ok;
+    c.ng = s_pub.ng;
+    xSemaphoreGive(s_lock);
+    if (machine_store_save(CNT_KEY, &c, sizeof c) == ESP_OK) {
+        s_unsaved = 0;
+    }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Helpers                                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+
+static int64_t now_us(void)
+{
+    return esp_timer_get_time();
+}
+
+static uint32_t ms_in_step(void)
+{
+    return (uint32_t)((now_us() - s_t_step) / 1000);
+}
+
+static void go(step_t st)
+{
+    s_step = st;
+    s_t_step = now_us();
+}
+
+static const ecat_axis_status_t *axis(void)
+{
+    return s_axis >= 0 ? &s_axes.axis[s_axis] : NULL;
+}
+
+static uint32_t upr(void)
+{
+    const ecat_axis_status_t *a = axis();
+    return a && a->units_per_rev ? a->units_per_rev : DEFAULT_UPR;
+}
+
+static uint32_t sat_u32(double v)
+{
+    return v < 1.0 ? 1u : v > 2.0e9 ? 2000000000u : (uint32_t)(v + 0.5);
+}
+
+/* A command with the speed and ramps of Settings > Servo, as the HMI sends them (hmi_axis.c). */
+static bool axis_cmd(uint8_t code, int32_t pos, uint8_t speed_pct)
+{
+    const ecat_axis_status_t *a = axis();
+    if (a == NULL) {
+        return false;
+    }
+    machine_axis_cfg_t cfg;
+    machine_axis_get(a->name, &cfg);
+    double rpm = cfg.jog_high_rpm * (speed_pct ? speed_pct : 100) / 100.0;
+    rpm = rpm < 1.0 ? 1.0 : rpm > cfg.max_rpm ? cfg.max_rpm : rpm;
+    const double max_units = cfg.max_rpm / 60.0 * (double)upr();
+    const ecat_axis_cmd_t c = {
+        .axis = (uint8_t)s_axis,
+        .code = code,
+        .position = pos,
+        .velocity = sat_u32(rpm / 60.0 * (double)upr()),
+        .accel = sat_u32(max_units * 1000.0 / cfg.acc_ms),
+        .decel = sat_u32(max_units * 1000.0 / cfg.dec_ms),
+    };
+    return ecat_axis_command(&c);
+}
+
+static void axis_simple(uint8_t code)
+{
+    if (s_axis >= 0) {
+        const ecat_axis_cmd_t c = { .axis = (uint8_t)s_axis, .code = code };
+        (void)ecat_axis_command(&c);
+    }
+}
+
+static void raise_alarm(const char *code, const char *title, const char *cause)
+{
+    if (s_alarm_code) {
+        return; /* the first error stands */
+    }
+    s_alarm_code = code;
+    strlcpy(s_alarm_title, title, sizeof s_alarm_title);
+    strlcpy(s_alarm_cause, cause ? cause : "", sizeof s_alarm_cause);
+    const machine_alarm_spec_t spec = {
+        .code = code,
+        .sev = MACHINE_ALARM_ERROR,
+        .title = s_alarm_title,
+        .source = "Sequence",
+        .cause = s_alarm_cause,
+        .remedy = "Remove the cause, then press RESET.",
+    };
+    machine_alarm_update(&spec, true);
+    ESP_LOGW(TAG, "alarm %s: %s (%s)", code, title, s_alarm_cause);
+}
+
+static void clear_alarm(void)
+{
+    if (s_alarm_code) {
+        const machine_alarm_spec_t spec = { .code = s_alarm_code, .sev = MACHINE_ALARM_ERROR,
+                                            .title = s_alarm_title, .source = "Sequence", .cause = s_alarm_cause };
+        machine_alarm_update(&spec, false);
+    }
+    s_alarm_code = NULL;
+    s_estop_alarm = false;
+}
+
+static void set_result(uint8_t r)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_pub.result = r;
+    xSemaphoreGive(s_lock);
+}
+
+/* An error during a cycle: stop the axis, lift the probe, no result. */
+static void fail(const char *code, const char *title, const char *cause, bool quick)
+{
+    raise_alarm(code, title, cause);
+    axis_simple(quick ? ECAT_AXIS_QUICK_STOP : ECAT_AXIS_STOP);
+    s_probe_down = false;
+    set_result(RIO_RESULT_ERROR);
+    go(ST_ALARM);
+}
+
+static bool running(void)
+{
+    return s_step != ST_IDLE && s_step != ST_ALARM && s_step != ST_STOP;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Readiness                                                                                   */
+/* ------------------------------------------------------------------------------------------ */
+
+static bool plc_alive(const seq_cfg_t *c)
+{
+    if (c->flags & SEQ_F_NO_PLC) {
+        return true;
+    }
+    if (s_field.plc_slot < 0 || !s_field.plc_ok) {
+        return false;
+    }
+    uint16_t hb = s_field.plc_regs[RIO_R_HEARTBEAT];
+    int64_t t = now_us();
+    const int64_t limit = (int64_t)machine_timer_ms(T_PLC_HB) * 1000;
+    if (hb != s_plc_hb || s_plc_hb_t == 0) {
+        s_plc_hb_used |= s_plc_hb_t != 0;
+        s_plc_hb = hb;
+        s_plc_hb_t = t;
+    }
+    if (!s_plc_hb_used) {
+        /* No heartbeat in the PLC program: an answer within T06 is enough. */
+        return t - s_field.plc_time_us <= limit;
+    }
+    return t - s_plc_hb_t <= limit;
+}
+
+static uint16_t inputs(const seq_cfg_t *c)
+{
+    if (c->flags & SEQ_F_NO_PLC) {
+        /* Bench test: the safety inputs read healthy, the part is there, no probe cylinder. */
+        return RIO_IN_STOP_OK | RIO_IN_ESTOP_OK | RIO_IN_DOOR_OK | RIO_IN_PART | RIO_IN_PROBE_UP;
+    }
+    return s_field.plc_ok ? s_field.plc_regs[RIO_R_INPUTS] : 0;
+}
+
+/* @return NULL when a cycle may start, else why not */
+static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
+{
+    if (!plc_ok) {
+        return "PLC not answering";
+    }
+    if (!(in & RIO_IN_ESTOP_OK)) {
+        return "Emergency stop";
+    }
+    if (!(in & RIO_IN_STOP_OK)) {
+        return "Stop pressed";
+    }
+    if ((c->flags & SEQ_F_DOOR) && !(in & RIO_IN_DOOR_OK)) {
+        return "Guard open";
+    }
+    if (!s_axes.in_op) {
+        return "EtherCAT not in OP";
+    }
+    const ecat_axis_status_t *a = axis();
+    if (a == NULL) {
+        return "Axis not found";
+    }
+    if (!a->available) {
+        return "Axis not available";
+    }
+    if (s_field.gauge_slot < 0 || !s_field.gauge_ok) {
+        return "Height gauge not answering";
+    }
+    if (c->gauge_id >= s_field.n_values) {
+        return "Gauge amplifier ID not present";
+    }
+    if (s_pts.n_axes != 1 || s_pts.n_points < SEQ_POINTS) {
+        return "Teach P01-P04 first";
+    }
+    if ((c->flags & SEQ_F_PART) && !(in & RIO_IN_PART)) {
+        return "No part";
+    }
+    if ((c->flags & SEQ_F_HOME) && !a->homed && !a->home_method_valid) {
+        return "Homing method not set in the drive";
+    }
+    return NULL;
+}
+
+static void find_axis(const seq_cfg_t *c)
+{
+    s_axis = -1;
+    for (int i = 0; i < s_axes.n_axes; i++) {
+        if (strcmp(s_axes.axis[i].name, c->axis) == 0) {
+            s_axis = i;
+            return;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Two-hand start                                                                              */
+/* ------------------------------------------------------------------------------------------ */
+
+/*
+ * Both buttons pressed within T01 of each other, after both were released. Holding one down
+ * (tied down) or pressing them far apart never starts. Logic only, not a safety function: a
+ * two-hand control that protects the operator needs a two-hand safety relay (ISO 13851).
+ */
+static bool two_hand(uint16_t in)
+{
+    const bool b1 = in & RIO_IN_START1, b2 = in & RIO_IN_START2;
+    if (!b1 && !b2) {
+        s_th_armed = true;
+        s_th_first = 0;
+        return false;
+    }
+    if (!s_th_armed) {
+        return false;
+    }
+    int64_t t = now_us();
+    if (s_th_first == 0) {
+        s_th_first = t;
+    }
+    if (b1 && b2) {
+        bool ok = t - s_th_first <= (int64_t)machine_timer_ms(T_TWOHAND) * 1000;
+        s_th_armed = false;
+        return ok;
+    }
+    if (t - s_th_first > (int64_t)machine_timer_ms(T_TWOHAND) * 1000) {
+        s_th_armed = false; /* too late: release both and try again */
+    }
+    return false;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Steps                                                                                       */
+/* ------------------------------------------------------------------------------------------ */
+
+static void start_cycle(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memset(s_pub.h_valid, 0, sizeof s_pub.h_valid);
+    s_pub.diff = 0;
+    s_pub.result = RIO_RESULT_RUNNING;
+    s_pub.point = 0;
+    xSemaphoreGive(s_lock);
+    s_cycle_t0 = now_us();
+    s_point = 0;
+    s_buzz_until = 0;
+    s_force_out = -1;
+    const ecat_axis_status_t *a = axis();
+    if (a->error != ECAT_AXERR_NONE) {
+        axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
+    }
+    ESP_LOGI(TAG, "cycle start");
+    go(ST_ENABLE);
+}
+
+static void start_move(int32_t pos, uint8_t speed_pct)
+{
+    s_target = pos;
+    s_seen_moving = false;
+    if (!axis_cmd(ECAT_AXIS_MOVE_ABS, pos, speed_pct)) {
+        fail("R02", "Axis command refused", "Command queue full", false);
+    }
+}
+
+/* @return 1 done, 0 still moving, -1 failed (alarm raised) */
+static int move_state(void)
+{
+    const ecat_axis_status_t *a = axis();
+    if (a->job == ECAT_JOB_MOVING) {
+        s_seen_moving = true;
+    }
+    uint32_t ms = ms_in_step();
+    if (ms >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
+        fail("R02", "Axis error", ecat_axis_error_text(a->error), false);
+        return -1;
+    }
+    if ((s_seen_moving || ms >= 2 * MOVE_MIN_MS) && !a->busy && a->job == ECAT_JOB_IDLE && a->target == s_target) {
+        int32_t err = a->position - s_target;
+        if (err < 0) {
+            err = -err;
+        }
+        if ((uint32_t)err > upr() / 360u + 1u) {
+            char t[64];
+            snprintf(t, sizeof t, "Stopped %ld units from the target", (long)err);
+            fail("R02", "Axis not at position", t, false);
+            return -1;
+        }
+        return 1;
+    }
+    if (ms > machine_timer_ms(T_MOVE)) {
+        fail("R03", "Move time-out", "The axis did not reach the position within T03", false);
+        return -1;
+    }
+    return 0;
+}
+
+/* @return 1 reached, 0 waiting, -1 failed */
+static int probe_state(bool down, uint16_t in)
+{
+    if (!(s_cfg.flags & SEQ_F_PROBE_CYL)) {
+        return 1;
+    }
+    s_probe_down = down;
+    bool at = down ? (in & RIO_IN_PROBE_DOWN) && !(in & RIO_IN_PROBE_UP)
+                   : (in & RIO_IN_PROBE_UP) && !(in & RIO_IN_PROBE_DOWN);
+    if (at) {
+        return 1;
+    }
+    if (ms_in_step() > machine_timer_ms(T_CYL)) {
+        fail("R06", "Probe cylinder time-out", down ? "Down sensor not reached within T05" : "Up sensor not reached within T05",
+             false);
+        return -1;
+    }
+    return 0;
+}
+
+static void evaluate(void)
+{
+    int32_t hmin = 0, hmax = 0;
+    bool in_limits = true;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        int32_t h = s_pub.h[i];
+        if (i == 0 || h < hmin) {
+            hmin = h;
+        }
+        if (i == 0 || h > hmax) {
+            hmax = h;
+        }
+        if ((s_cfg.flags & SEQ_F_LIMITS) && (h < s_cfg.lim_lo || h > s_cfg.lim_hi)) {
+            in_limits = false;
+        }
+    }
+    const int32_t diff = hmax - hmin;
+    const bool ok = diff <= s_cfg.tol && in_limits;
+    s_pub.diff = diff;
+    s_pub.result = ok ? RIO_RESULT_OK : RIO_RESULT_NG;
+    s_pub.cycle_ms = (uint32_t)((now_us() - s_cycle_t0) / 1000);
+    s_pub.total++;
+    if (ok) {
+        s_pub.ok++;
+    } else {
+        s_pub.ng++;
+    }
+    xSemaphoreGive(s_lock);
+    if (!ok) {
+        s_buzz_until = now_us() + (int64_t)machine_timer_ms(T_BUZZER) * 1000;
+    }
+    ESP_LOGI(TAG, "cycle %s: max-min %ld.%04ld mm (tolerance %ld.%04ld)%s, %lu ms", ok ? "OK" : "NG",
+             (long)(diff / 10000), (long)(diff % 10000), (long)(s_cfg.tol / 10000), (long)(s_cfg.tol % 10000),
+             in_limits ? "" : ", a height outside the limits", (unsigned long)s_pub.cycle_ms);
+    if (++s_unsaved >= CNT_SAVE_EVERY) {
+        counters_save();
+    }
+}
+
+static void step(uint16_t in, bool plc_ok)
+{
+    const seq_cfg_t *c = &s_cfg;
+    const ecat_axis_status_t *a = axis();
+
+    /* Emergency stop and loss of the PLC or the axis end any motion. */
+    if (running() || s_step == ST_STOP) {
+        if (!(in & RIO_IN_ESTOP_OK)) {
+            s_estop_alarm = true;
+            fail("R01", "Emergency stop", "E-stop pressed during the cycle", true);
+            return;
+        }
+        if (!plc_ok) {
+            fail("R07", "PLC link lost", "No PLC heartbeat within T06", true);
+            return;
+        }
+        if (a == NULL || !a->available || !s_axes.in_op) {
+            fail("R02", "Axis lost", "The axis left OP", false);
+            return;
+        }
+        if ((c->flags & SEQ_F_DOOR) && !(in & RIO_IN_DOOR_OK)) {
+            fail("R08", "Guard opened", "The guard opened during the cycle", true);
+            return;
+        }
+    }
+    if (running()) {
+        bool stop = s_req_stop || !(in & RIO_IN_STOP_OK);
+        bool moving = s_step == ST_MOVE || s_step == ST_RETURN;
+        if (moving && (c->flags & SEQ_F_HOLD) && !(c->flags & SEQ_F_NO_PLC) &&
+            !((in & RIO_IN_START1) && (in & RIO_IN_START2))) {
+            stop = true; /* a start button released while the axis turns */
+        }
+        if (stop) {
+            s_req_stop = false;
+            axis_simple(ECAT_AXIS_STOP);
+            s_probe_down = false;
+            set_result(RIO_RESULT_ABORTED);
+            ESP_LOGW(TAG, "cycle stopped by the operator");
+            go(ST_STOP);
+            return;
+        }
+    }
+
+    switch (s_step) {
+    case ST_IDLE: {
+        s_probe_down = false;
+        bool start = two_hand(in) && !(c->flags & SEQ_F_NO_PLC);
+        if (s_req_start) {
+            s_req_start = false;
+            start = true;
+        }
+        if (start) {
+            const char *why = not_ready(c, in, plc_ok);
+            if (why) {
+                ESP_LOGW(TAG, "start refused: %s", why);
+            } else {
+                start_cycle();
+            }
+        }
+        break;
+    }
+    case ST_ENABLE:
+        if (a->enabled) {
+            if ((c->flags & SEQ_F_HOME) && !a->homed) {
+                axis_simple(ECAT_AXIS_HOME);
+                go(ST_HOME);
+            } else {
+                go(ST_PROBE_UP_FIRST);
+            }
+        } else if (ms_in_step() == 0 || a->job == ECAT_JOB_IDLE) {
+            if (ms_in_step() < SEQ_PERIOD_MS * 2) {
+                axis_simple(ECAT_AXIS_ENABLE);
+            } else if (a->error != ECAT_AXERR_NONE) {
+                fail("R02", "Servo on failed", ecat_axis_error_text(a->error), false);
+            }
+        }
+        if (s_step == ST_ENABLE && ms_in_step() > ENABLE_TIMEOUT_MS) {
+            fail("R02", "Servo on failed", "Not in Operation enabled within 3 s", false);
+        }
+        break;
+    case ST_HOME:
+        if (ms_in_step() >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
+            fail("R04", "Homing failed", ecat_axis_error_text(a->error), false);
+        } else if (ms_in_step() >= MOVE_MIN_MS && a->homed && a->job == ECAT_JOB_IDLE) {
+            go(ST_PROBE_UP_FIRST);
+        } else if (ms_in_step() > machine_timer_ms(T_HOME)) {
+            axis_simple(ECAT_AXIS_STOP);
+            fail("R04", "Homing failed", "Not homed within T07", false);
+        }
+        break;
+    case ST_PROBE_UP_FIRST:
+        if (probe_state(false, in) == 1) {
+            start_move(s_pts.pt[0].pos[0], s_pts.pt[0].speed_pct);
+            go(ST_MOVE);
+        }
+        break;
+    case ST_MOVE:
+        if (move_state() == 1) {
+            go(ST_PROBE_DOWN);
+        }
+        break;
+    case ST_PROBE_DOWN:
+        if (probe_state(true, in) == 1) {
+            go(ST_SETTLE);
+        }
+        break;
+    case ST_SETTLE:
+        if (ms_in_step() >= machine_timer_ms(T_SETTLE)) {
+            s_read_seq = s_field.gauge_seq; /* only readings taken from now on */
+            s_read_n = 0;
+            s_read_sum = 0;
+            go(ST_READ);
+        }
+        break;
+    case ST_READ:
+        if (s_field.gauge_seq != s_read_seq) {
+            s_read_seq = s_field.gauge_seq;
+            const dl_value_t v = s_field.values[c->gauge_id];
+            if (v.state != DL_VAL_OK) {
+                char t[64];
+                snprintf(t, sizeof t, "P%02d: %s", s_point + 1, dl_rs1a_value_text(v.state));
+                fail("R05", "Height reading error", t, false);
+                break;
+            }
+            s_read_sum += v.value;
+            if (++s_read_n >= c->samples) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                s_pub.h[s_point] = (int32_t)(s_read_sum / s_read_n);
+                s_pub.h_valid[s_point] = true;
+                xSemaphoreGive(s_lock);
+                go(ST_PROBE_UP);
+            }
+        } else if (ms_in_step() > machine_timer_ms(T_READ)) {
+            fail("R05", "Height reading error", "No new gauge reading within T08", false);
+        }
+        break;
+    case ST_PROBE_UP:
+        if (probe_state(false, in) == 1) {
+            if (++s_point < SEQ_POINTS) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                s_pub.point = (uint8_t)s_point;
+                xSemaphoreGive(s_lock);
+                start_move(s_pts.pt[s_point].pos[0], s_pts.pt[s_point].speed_pct);
+                go(ST_MOVE);
+            } else {
+                start_move(s_pts.pt[0].pos[0], s_pts.pt[0].speed_pct);
+                go(ST_RETURN);
+            }
+        }
+        break;
+    case ST_RETURN:
+        if (move_state() == 1) {
+            go(ST_PROBE_UP_LAST);
+        }
+        break;
+    case ST_PROBE_UP_LAST:
+        if (probe_state(false, in) == 1) {
+            evaluate();
+            go(ST_IDLE);
+        }
+        break;
+    case ST_STOP:
+        if (a == NULL || (!a->busy && a->job == ECAT_JOB_IDLE) || ms_in_step() > machine_timer_ms(T_MOVE)) {
+            go(ST_IDLE);
+        }
+        break;
+    case ST_ALARM: {
+        s_probe_down = false;
+        static bool reset_was;
+        const bool reset = (in & RIO_IN_RESET) != 0;
+        if (ms_in_step() < SEQ_PERIOD_MS) {
+            reset_was = reset; /* a button already held when the alarm came does not clear it */
+        }
+        bool req = s_req_reset || (reset && !reset_was);
+        reset_was = reset;
+        s_req_reset = false;
+        if (req) {
+            if (s_estop_alarm && !(in & RIO_IN_ESTOP_OK)) {
+                ESP_LOGW(TAG, "reset refused: E-stop still pressed");
+            } else {
+                clear_alarm();
+                go(ST_IDLE);
+            }
+        }
+        break;
+    }
+    }
+}
+
+/* Lamps, buzzer and valve (rotary_io.h). */
+static uint16_t outputs(bool ready)
+{
+    const int64_t t = now_us();
+    const bool blink = (t / 500000) & 1;
+    uint16_t o = 0;
+    uint8_t result;
+    if (s_force_out >= 0 && s_step == ST_IDLE) {
+        return (uint16_t)s_force_out; /* output test from the console */
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    result = s_pub.result;
+    xSemaphoreGive(s_lock);
+    if (running() || s_step == ST_STOP) {
+        o |= RIO_OUT_GREEN;
+    } else if (s_step == ST_IDLE) {
+        o |= (ready || blink) ? RIO_OUT_YELLOW : 0;
+        o |= ready ? RIO_OUT_START_LED : 0;
+    }
+    if (s_step == ST_ALARM) {
+        o |= RIO_OUT_RED | RIO_OUT_BUZZER;
+    }
+    if (t < s_buzz_until) {
+        o |= RIO_OUT_BUZZER;
+    }
+    if (s_step == ST_IDLE && result == RIO_RESULT_OK) {
+        o |= RIO_OUT_OK_LAMP | RIO_OUT_RES_OK;
+    }
+    if (s_step == ST_IDLE && result == RIO_RESULT_NG) {
+        o |= RIO_OUT_NG_LAMP | RIO_OUT_RES_NG;
+    }
+    if (s_probe_down) {
+        o |= RIO_OUT_PROBE_DN;
+    }
+    return o;
+}
+
+static void seq_task(void *arg)
+{
+    (void)arg;
+    int64_t pts_loaded = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(SEQ_PERIOD_MS));
+        seq_cfg_t c;
+        seq_cfg_get(&c);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_cfg = c;
+        xSemaphoreGive(s_lock);
+        field_read(&s_field);
+        ecat_axes_read(&s_axes);
+        find_axis(&c);
+        /* Teach points: while idle, once a second (Manual > Teaching may have changed them). */
+        if (s_step == ST_IDLE && now_us() - pts_loaded > 1000000) {
+            const char *names[1] = { c.axis };
+            machine_points_load(names, 1, &s_pts);
+            pts_loaded = now_us();
+        }
+        const bool plc_ok = plc_alive(&c);
+        const uint16_t in = inputs(&c);
+        step(in, plc_ok);
+
+        const char *why = s_step == ST_IDLE ? not_ready(&c, in, plc_ok) : NULL;
+        const uint16_t out = outputs(s_step == ST_IDLE && why == NULL);
+        uint16_t w[RIO_W_COUNT] = { 0 };
+        w[RIO_W_OUTPUTS] = out;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        w[RIO_W_RESULT] = s_pub.result;
+        int32_t um = s_pub.diff / 10;
+        w[RIO_W_MAXDIFF_UM] = (uint16_t)(int16_t)(um > 32767 ? 32767 : um < -32768 ? -32768 : um);
+        w[RIO_W_CYCLES] = (uint16_t)s_pub.total;
+        s_pub.state = s_step == ST_ALARM ? SEQ_ST_ALARM
+                    : s_step == ST_STOP ? SEQ_ST_STOPPING
+                    : s_step != ST_IDLE ? SEQ_ST_RUNNING
+                    : why ? SEQ_ST_NOT_READY : SEQ_ST_READY;
+        s_pub.step = s_step_text[s_step];
+        strlcpy(s_pub.not_ready, why ? why : "", sizeof s_pub.not_ready);
+        if (s_alarm_code) {
+            snprintf(s_pub.alarm, sizeof s_pub.alarm, "%s %s: %s", s_alarm_code, s_alarm_title, s_alarm_cause);
+        } else {
+            s_pub.alarm[0] = '\0';
+        }
+        s_pub.inputs = in;
+        s_pub.outputs = out;
+        s_pub.outputs_echo = (c.flags & SEQ_F_NO_PLC) ? 0 : s_field.plc_regs[RIO_R_OUT_ECHO];
+        xSemaphoreGive(s_lock);
+        field_plc_write(w, RIO_W_COUNT);
+    }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Console "seq"                                                                               */
+/* ------------------------------------------------------------------------------------------ */
+
+static void print_mm(const char *label, int32_t v)
+{
+    int32_t a = v < 0 ? -v : v;
+    printf("%s%c%ld.%04ld mm", label, v < 0 ? '-' : '+', (long)(a / 10000), (long)(a % 10000));
+}
+
+static bool parse_mm(const char *s, int32_t *out)
+{
+    char *end;
+    double v = strtod(s, &end);
+    if (end == s || v < -199.9999 || v > 199.9999) {
+        return false;
+    }
+    *out = (int32_t)(v * 10000.0 + (v < 0 ? -0.5 : 0.5));
+    return true;
+}
+
+static const char *result_text(uint8_t r)
+{
+    switch (r) {
+    case RIO_RESULT_NONE: return "-";
+    case RIO_RESULT_OK: return "OK";
+    case RIO_RESULT_NG: return "NG";
+    case RIO_RESULT_ERROR: return "ERROR";
+    case RIO_RESULT_ABORTED: return "ABORTED";
+    case RIO_RESULT_RUNNING: return "running";
+    }
+    return "?";
+}
+
+static void print_cfg(const seq_cfg_t *c)
+{
+    printf("axis %s, gauge amplifier ID %02u, %u reading(s) per position\n", c->axis, c->gauge_id, c->samples);
+    print_mm("tolerance (max - min) ", c->tol);
+    printf("\n");
+    if (c->flags & SEQ_F_LIMITS) {
+        print_mm("limits ", c->lim_lo);
+        print_mm(" .. ", c->lim_hi);
+        printf("\n");
+    } else {
+        printf("limits off\n");
+    }
+    printf("home %s, probe cylinder %s, part sensor %s, guard %s, hold buttons %s, PLC %s\n",
+           c->flags & SEQ_F_HOME ? "on" : "off", c->flags & SEQ_F_PROBE_CYL ? "on" : "off",
+           c->flags & SEQ_F_PART ? "on" : "off", c->flags & SEQ_F_DOOR ? "on" : "off",
+           c->flags & SEQ_F_HOLD ? "on" : "off", c->flags & SEQ_F_NO_PLC ? "off (bench test)" : "on");
+    for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
+        printf("  T%02d %-24s %6lu ms\n", i + 1, s_timer_defs[i].name, (unsigned long)machine_timer_ms(i));
+    }
+}
+
+static int cmd_cfg(int argc, char **argv)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    if (argc < 3) {
+        print_cfg(&c);
+        return 0;
+    }
+    const char *k = argv[2], *v = argc >= 4 ? argv[3] : "";
+    static const struct { const char *name; uint8_t flag; bool invert; } flags[] = {
+        { "home", SEQ_F_HOME, false }, { "cyl", SEQ_F_PROBE_CYL, false }, { "part", SEQ_F_PART, false },
+        { "door", SEQ_F_DOOR, false }, { "hold", SEQ_F_HOLD, false }, { "plc", SEQ_F_NO_PLC, true },
+    };
+    for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+        if (strcmp(k, flags[i].name) == 0) {
+            bool on = strcmp(v, "on") == 0;
+            if (!on && strcmp(v, "off") != 0) {
+                printf("seq cfg %s on|off\n", k);
+                return 1;
+            }
+            if (on != flags[i].invert) {
+                c.flags |= flags[i].flag;
+            } else {
+                c.flags &= (uint8_t)~flags[i].flag;
+            }
+            goto save;
+        }
+    }
+    if (strcmp(k, "tol") == 0 && parse_mm(v, &c.tol) && c.tol >= 0) {
+        goto save;
+    }
+    if (strcmp(k, "samples") == 0 && atoi(v) >= 1 && atoi(v) <= 20) {
+        c.samples = (uint8_t)atoi(v);
+        goto save;
+    }
+    if (strcmp(k, "gauge") == 0 && v[0] && atoi(v) >= 0 && atoi(v) <= 14) {
+        c.gauge_id = (uint8_t)atoi(v);
+        goto save;
+    }
+    if (strcmp(k, "axis") == 0 && v[0]) {
+        strlcpy(c.axis, v, sizeof c.axis);
+        goto save;
+    }
+    if (strcmp(k, "limits") == 0) {
+        if (strcmp(v, "off") == 0) {
+            c.flags &= (uint8_t)~SEQ_F_LIMITS;
+            goto save;
+        }
+        if (argc >= 5 && parse_mm(argv[3], &c.lim_lo) && parse_mm(argv[4], &c.lim_hi) && c.lim_lo <= c.lim_hi) {
+            c.flags |= SEQ_F_LIMITS;
+            goto save;
+        }
+    }
+    printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
+           "seq cfg home|cyl|part|door|hold|plc on|off\n");
+    return 1;
+save:
+    if (seq_cfg_set(&c) != ESP_OK) {
+        printf("saved in RAM; the machine store will write it later\n");
+    }
+    seq_cfg_get(&c);
+    print_cfg(&c);
+    return 0;
+}
+
+static int cmd_seq(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "cfg") == 0) {
+        return cmd_cfg(argc, argv);
+    }
+    if (argc >= 2 && strcmp(argv[1], "start") == 0) {
+        s_req_start = true;
+        printf("start requested (as the two start buttons)\n");
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
+        s_req_stop = true;
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "reset") == 0) {
+        s_req_reset = true;
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "out") == 0) {
+        if (strcmp(argv[2], "off") == 0) {
+            s_force_out = -1;
+            printf("outputs back to the sequence\n");
+        } else {
+            s_force_out = (int32_t)(strtoul(argv[2], NULL, 16) & 0xFFFF);
+            printf("outputs 0x%04lx while idle (seq out off, or a start, ends it)\n", (unsigned long)s_force_out);
+        }
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "count") == 0 && strcmp(argv[2], "reset") == 0) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_pub.total = s_pub.ok = s_pub.ng = 0;
+        xSemaphoreGive(s_lock);
+        counters_save();
+        printf("counters cleared\n");
+        return 0;
+    }
+    if (argc >= 2) {
+        printf("seq                  state, last result, IO\n"
+               "seq start|stop|reset as the buttons (start skips the two-hand check)\n"
+               "seq cfg [...]        settings and timers\n"
+               "seq out <hex>|off    output test while idle (bit n = P002n)\n"
+               "seq count reset      clear the OK/NG counters\n");
+        return 1;
+    }
+    seq_status_t s;
+    seq_read(&s);
+    static const char *const st[] = { "NOT READY", "READY", "RUNNING", "STOPPING", "ALARM" };
+    printf("%s, step: %s", st[s.state], s.step);
+    if (s.state == SEQ_ST_RUNNING) {
+        printf(", position P%02u", s.point + 1);
+    }
+    printf("\n");
+    if (s.not_ready[0]) {
+        printf("not ready: %s\n", s.not_ready);
+    }
+    if (s.alarm[0]) {
+        printf("alarm: %s\n", s.alarm);
+    }
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        char l[16];
+        snprintf(l, sizeof l, "  H%d ", i + 1);
+        if (s.h_valid[i]) {
+            print_mm(l, s.h[i]);
+            printf("\n");
+        } else {
+            printf("%s-\n", l);
+        }
+    }
+    printf("result %s", result_text(s.result));
+    if (s.result == RIO_RESULT_OK || s.result == RIO_RESULT_NG) {
+        print_mm(", max - min ", s.diff);
+        printf(", %lu ms", (unsigned long)s.cycle_ms);
+    }
+    printf("\ncounters: %lu total, %lu OK, %lu NG\n", (unsigned long)s.total, (unsigned long)s.ok, (unsigned long)s.ng);
+    printf("PLC inputs 0x%04x (D0000), outputs set 0x%04x (M0000-M000F), outputs read back 0x%04x (D0002)\n",
+           s.inputs, s.outputs, s.outputs_echo);
+    return 0;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* API                                                                                         */
+/* ------------------------------------------------------------------------------------------ */
+
+void seq_read(seq_status_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_pub;
+    xSemaphoreGive(s_lock);
+}
+
+void seq_start(void)
+{
+    s_lock = xSemaphoreCreateMutex();
+    configASSERT(s_lock);
+    machine_timers_define(s_timer_defs);
+
+    cfg_defaults(&s_cfg);
+    seq_cfg_t c;
+    if (machine_store_load(CFG_KEY, &c, sizeof c) == ESP_OK && c.version == CFG_VERSION) {
+        s_cfg = c;
+    }
+    counters_t n;
+    if (machine_store_load(CNT_KEY, &n, sizeof n) == ESP_OK && n.version == 1) {
+        s_pub.total = n.total;
+        s_pub.ok = n.ok;
+        s_pub.ng = n.ng;
+    }
+    s_pub.step = s_step_text[ST_IDLE];
+    go(ST_IDLE);
+
+    xTaskCreatePinnedToCore(seq_task, "seq", 4096, NULL, SEQ_PRIO, NULL, 0);
+    const esp_console_cmd_t cmd = {
+        .command = "seq",
+        .help = "Machine sequence: status | start | stop | reset | cfg [...] | count reset",
+        .func = cmd_seq,
+    };
+    if (esp_console_cmd_register(&cmd) != ESP_OK) {
+        ESP_LOGW(TAG, "console command seq not registered");
+    }
+}

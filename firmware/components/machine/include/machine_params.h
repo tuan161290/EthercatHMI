@@ -34,6 +34,13 @@ typedef struct {
 /** Load the timers (defaults for those never saved). Call once after machine_store_init(). */
 void machine_timers_init(void);
 const machine_timer_def_t *machine_timer_def(int i);
+
+/**
+ * Give the timers an app's names, ranges and defaults (the strings must stay valid). Values saved
+ * before are kept (clamped to the new ranges); timers never saved take the new defaults. Call
+ * after machine_timers_init(), before the HMI shows Settings > Time.
+ */
+void machine_timers_define(const machine_timer_def_t defs[MACHINE_TIMER_COUNT]);
 /** Current value of timer `i` in ms (0 if `i` is out of range). */
 uint32_t machine_timer_ms(int i);
 /** Set all timers (clamped to their ranges) and save them. */

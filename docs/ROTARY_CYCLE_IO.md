@@ -1,0 +1,214 @@
+# Máy kiểm tra độ cao xoay: chu trình, IO list PLC XBM-DN32S, bảng thanh ghi Modbus
+
+Áp dụng cho app `firmware/apps/rotary` (xem thêm `docs/APP_ROTARY.md`). Code liên quan:
+- `apps/rotary/main/seq.c`: chu trình;
+- `apps/rotary/main/rotary_io.h`: số bit IO và địa chỉ thanh ghi, nguồn chuẩn của bảng dưới đây;
+- `apps/rotary/main/field.c`: trao đổi Modbus.
+
+Nguồn về PLC:
+- [HW] LS Electric, "XGB Main unit (XBM-S, XBC-H Type)" manual V2.2 (2023-06): mục 4.1, 4.3, 6.8, 7.2.3, 7.3.3.
+- [CNET] "XGB Cnet I/F User's Manual": mục 4.3.1, 6.1, 9.4. Bản đọc được là bản sao của bên thứ ba, chưa rõ revision.
+
+Những điểm ghi **(chưa kiểm tra)** phải xác nhận lại trên PLC thật hoặc trong XG5000.
+
+## 1. Phân việc
+
+| Thiết bị | Việc |
+|---|---|
+| Board HMI (ESP32-P4) | Chạy toàn bộ chu trình: trục CL3B-EC (EtherCAT), đọc đầu đo DL-RS1A, tính OK/NG, điều khiển đèn, còi và van qua PLC |
+| PLC XBM-DN32S | IO từ xa, chương trình chỉ có ba lệnh MOV (mục 5): đầu vào → D0000, coil M0000–M000F → đầu ra P0020–P002F, đầu ra → D0002 |
+| Mạch an toàn | E-stop phải cắt nguồn động lực hoặc STO của driver bằng relay an toàn, **không** đi qua board hay PLC. PLC chỉ đọc tiếp điểm phản hồi (X4) |
+
+Hai nút start được xử lý bằng phần mềm: cả hai phải được nhấn trong vòng T01 (mặc định 0,5 s), và phải nhả cả hai thì mới start được lần sau. Logic này **không phải chức năng an toàn**. Nếu hai nút dùng để giữ tay người vận hành tránh xa vùng nguy hiểm, cần dùng relay an toàn hai tay (ISO 13851, loại IIIA trở lên).
+
+## 2. Chu trình
+
+Bốn vị trí kiểm tra là bốn điểm teach đầu tiên (**P01–P04**) của trục AX1, đặt trong Manual › Teaching (một nhóm trục chỉ có AX1). P01 cũng là vị trí nạp/lấy phôi: trục về P01 sau mỗi chu trình.
+
+| Bước | Việc | Điều kiện đi tiếp | Lỗi |
+|---|---|---|---|
+| 0. Sẵn sàng | Đèn vàng sáng liên tục, đèn hai nút start sáng. Thiếu điều kiện thì đèn vàng nhấp nháy, console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
+| 1. Servo on | Xóa lỗi cũ của trục, ENABLE | Operation enabled | R02 sau 3 s |
+| 2. Homing | Chỉ lần đầu sau khi bật máy, khi `home on`, theo phương pháp đặt trong driver (0x6098) | Homed | R04 sau T07 |
+| 3. Nhấc đầu đo | Chỉ khi `cyl on`: tắt van, chờ cảm biến trên | X7 = 1, X8 = 0 | R06 sau T05 |
+| 4. Quay đến Pn | Lệnh PP đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |
+| 5. Hạ đầu đo | Chỉ khi `cyl on`: bật van, chờ cảm biến dưới | X8 = 1, X7 = 0 | R06 |
+| 6. Chờ ổn định | T02 (mặc định 300 ms) | — | — |
+| 7. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
+| 8. Nhấc đầu đo | Như bước 3 | | |
+| — | Lặp lại bước 4–8 cho P01, P02, P03, P04 | | |
+| 9. Về P01 | PP về P01 | | |
+| 10. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, và nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên]. Ngược lại là **NG** | → bước 0 | — |
+
+**Kết quả:** đèn OK hoặc NG (Y4/Y5) và tín hiệu Y8/Y9 giữ nguyên đến lần start sau. Còi kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
+
+**Dừng:**
+- Nhấn STOP (X2) hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, đầu đo được nhấc, kết quả ABORTED, về bước 0.
+- Nếu bật `hold on`: nhả một trong hai nút start trong lúc trục đang quay cũng dừng như vậy.
+
+**Alarm:** trục dừng (quick stop với R01, R07, R08), đầu đo được nhấc, kết quả ERROR, đèn đỏ sáng, còi kêu. Nhấn RESET (X3) hoặc `seq reset` để xóa. Với R01, phải nhả E-stop trước.
+
+| Mã | Nội dung |
+|---|---|
+| R01 | E-stop trong lúc chạy (X4 = 0) |
+| R02 | Lỗi trục: không servo on được, drive báo lỗi, không đúng vị trí, hoặc mất trục khỏi OP |
+| R03 | Quá thời gian di chuyển (T03) |
+| R04 | Homing hỏng hoặc quá T07 |
+| R05 | Lỗi đọc độ cao: giá trị lỗi, vượt dải, "------", hoặc không có giá trị mới trong T08 |
+| R06 | Xi lanh đầu đo không tới cảm biến trong T05 |
+| R07 | PLC không trả lời (hoặc, khi PLC có heartbeat D0001, heartbeat đứng yên) quá T06 |
+| R08 | Mở cửa che khi đang chạy (khi `door on`) |
+
+Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lời) và P01 (PLC không trả lời).
+
+**Timer** (Settings › Time):
+
+| Timer | Ý nghĩa | Mặc định | Khoảng |
+|---|---|---|---|
+| T01 | Cửa sổ hai nút start | 500 ms | 100–2000 |
+| T02 | Chờ ổn định trước khi đo | 300 ms | 0–10000 |
+| T03 | Thời gian tối đa một lần di chuyển | 10000 ms | 500–60000 |
+| T04 | Còi khi NG | 2000 ms | 0–10000 |
+| T05 | Thời gian tối đa của xi lanh đầu đo | 2000 ms | 100–10000 |
+| T06 | Thời gian tối đa PLC không trả lời / heartbeat đứng yên | 1000 ms | 200–10000 |
+| T07 | Thời gian tối đa homing | 30000 ms | 1000–60000 |
+| T08 | Thời gian tối đa chờ một lần đọc mới | 2000 ms | 200–10000 |
+
+**Cài đặt** (console `seq cfg`, lưu trong machine store; chưa có trang HMI):
+
+| Lệnh | Mặc định | Ý nghĩa |
+|---|---|---|
+| `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết |
+| `seq cfg limits <dưới> <trên>` / `off` | off | Giới hạn tuyệt đối cho từng Hn |
+| `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí |
+| `seq cfg gauge <id>` | 00 | ID amplifier trên DL-RS1A |
+| `seq cfg axis <tên>` | AX1 | Trục xoay |
+| `seq cfg home on\|off` | on | Homing trước chu trình đầu tiên |
+| `seq cfg cyl on\|off` | off | Có xi lanh nhấc đầu đo (X7, X8, Y7) |
+| `seq cfg part on\|off` | off | Cần cảm biến có phôi (X5) mới cho start |
+| `seq cfg door on\|off` | off | Cần cửa che đóng (X6) |
+| `seq cfg hold on\|off` | off | Phải giữ hai nút trong lúc trục quay |
+| `seq cfg plc on\|off` | on | `off`: thử trên bàn không có PLC, chỉ start bằng `seq start` |
+
+## 3. IO list PLC XBM-DN32S
+
+**Điện:**
+- Nguồn PLC 24 VDC (20,4–28,8 V) [HW 4.3].
+- **Đầu vào:** 16 điểm, 24 VDC, chọn được sink hoặc source, chung một COM. Khoảng 4 mA mỗi điểm (X0–X3 khoảng 7 mA). Bộ lọc mặc định 3 ms [HW 7.2.3].
+- **Đầu ra:** 16 điểm transistor **sink**, 12/24 VDC, tối đa **0,2 A mỗi điểm** (2 A mỗi COM). Phải cấp nguồn 12/24 V riêng cho đầu ra: chân B01/B02 là +24 V, chân A01/A02 là COM [HW 7.3.3]. Tải trên 0,2 A (van, còi lớn) phải đi qua relay trung gian.
+- Địa chỉ: đầu vào **P0000–P000F**, đầu ra **P0020–P002F** [HW 6.8, p. 6-12; 7.3.3].
+- Tiếp điểm NC (STOP, phản hồi E-stop, cửa) đọc ra 1 khi bình thường, nên đứt dây sẽ được hiểu là "dừng".
+
+### Đầu vào
+
+| Bit | Địa chỉ | Tên | Tiếp điểm | 1 nghĩa là | Ghi chú |
+|---|---|---|---|---|---|
+| X0 | P0000 | START 1 (trái) | NO | đang nhấn | Nút có đèn (đèn = Y6) |
+| X1 | P0001 | START 2 (phải) | NO | đang nhấn | Nút có đèn (đèn = Y6) |
+| X2 | P0002 | STOP | **NC** | không nhấn | |
+| X3 | P0003 | RESET | NO | đang nhấn | Xóa alarm |
+| X4 | P0004 | Phản hồi E-stop | **NC** | E-stop đã nhả, mạch an toàn OK | Tiếp điểm phụ của relay an toàn |
+| X5 | P0005 | Cảm biến có phôi | NO | có phôi | Tùy chọn (`part`) |
+| X6 | P0006 | Cửa che / màn chắn sáng | **NC** | đóng | Tùy chọn (`door`) |
+| X7 | P0007 | Xi lanh đầu đo: trên | NO | đầu đo đã lên | Tùy chọn (`cyl`) |
+| X8 | P0008 | Xi lanh đầu đo: dưới | NO | đầu đo đã xuống | Tùy chọn (`cyl`) |
+| X9–XF | P0009–P000F | Dự phòng | | | |
+
+### Đầu ra
+
+| Bit | Địa chỉ | Tên | Bật khi |
+|---|---|---|---|
+| Y0 | P0020 | Đèn tháp xanh | Chu trình đang chạy |
+| Y1 | P0021 | Đèn tháp vàng | Sẵn sàng (sáng liên tục); chưa sẵn sàng (nhấp nháy 1 Hz) |
+| Y2 | P0022 | Đèn tháp đỏ | Alarm (và khi mất liên lạc với board, nếu có watchdog tùy chọn ở mục 5) |
+| Y3 | P0023 | Còi | Alarm; NG trong T04 |
+| Y4 | P0024 | Đèn OK | Kết quả OK, giữ đến lần start sau |
+| Y5 | P0025 | Đèn NG | Kết quả NG, giữ đến lần start sau |
+| Y6 | P0026 | Đèn hai nút start | Cho phép start |
+| Y7 | P0027 | Van xi lanh đầu đo (1 = xuống) | Tùy chọn (`cyl`) |
+| Y8 | P0028 | Tín hiệu kết quả OK | Cho máy sau hoặc người vận hành |
+| Y9 | P0029 | Tín hiệu kết quả NG | |
+| YA–YF | P002A–P002F | Dự phòng | |
+
+P0020 và P0021 là đầu ra phát xung tốc độ cao, chỉ chịu 0,1 A [HW 7.3.3]. Đèn tháp LED 24 V thường dưới mức này, nhưng phải kiểm tra lại.
+
+## 4. Cổng nối tiếp và bảng thanh ghi Modbus
+
+**Nối dây:** dùng cổng RS-232C tích hợp của XBM (kênh 1, các chân TD/RD/SG) [CNET 2.2, HW 4.2], không cần module XBL-C21A. Nối chéo 3 dây với cáp USB-RS232 (đầu DB9):
+- PLC TD → chân 2 (RXD) của cáp;
+- PLC RD → chân 3 (TXD) của cáp;
+- PLC SG → chân 5 (GND).
+
+Đây là cách nối chéo thông thường **(chưa kiểm tra trên hình của sổ tay)**. Dây dài tối đa khoảng 15 m.
+
+**XG5000 › Basic parameters › Cnet, kênh 1 (RS-232C)** [CNET 4.3.1, 6.1.2]:
+
+| Tham số | Giá trị |
+|---|---|
+| Chế độ | Modbus RTU server |
+| Station | 1 (khớp `CONFIG_ROTARY_PLC_SLAVE`) |
+| Tốc độ / data / parity / stop | 38400 / 8 / None / 1 (khớp Kconfig "Rotary app › PLC") |
+| Modbus Settings › Word write area Address | **D0000**: holding register N = D(N). FC03/06/16 dùng vùng này |
+| Modbus Settings › Bit write area Address | **M0000**: coil n = bit n của M000, tức M000n. FC01/05/15 dùng vùng này |
+| Các vùng khác (bit read, word read) | Không dùng |
+
+**Địa chỉ Modbus** (đánh số từ 0; board là master; Kconfig `ROTARY_PLC_READ_ADDR` = 0, `ROTARY_PLC_COIL_ADDR` = 0):
+
+| Modbus | Vùng PLC | Chiều | Lệnh Modbus | Nội dung |
+|---|---|---|---|---|
+| Holding register 0 | D0000 | PLC → board | FC03 | Đầu vào: bit n = X_n (`MOV P000 D000`) |
+| Holding register 1 | D0001 | PLC → board | FC03 | Tùy chọn: heartbeat PLC (tăng mỗi 100 ms). Nếu D0001 không đổi lần nào thì board không dùng nó, chỉ coi PLC còn sống khi PLC còn trả lời |
+| Holding register 2 | D0002 | PLC → board | FC03 | Đầu ra PLC đang xuất (`MOV P002 D002`). Board hiển thị bên cạnh word đầu ra nó yêu cầu |
+| Coil 0–15 | M0000–M000F | board → PLC | **FC05** (write single coil) | Đầu ra Y0–YF (`MOV M000 P002`) |
+
+**Cách board ghi coil:** sau khi đọc D0000–D0002, board ghi bằng FC05 những coil có giá trị khác với lần ghi trước. Khi vừa kết nối (hoặc kết nối lại), board ghi đủ 16 coil. Ngoài ra, mỗi lần trao đổi board ghi lại thêm một coil theo vòng, nên coil nào bị thay đổi từ nơi khác sẽ được sửa lại trong vòng 16 lần trao đổi (khoảng 1 s).
+
+Mỗi lần trao đổi (mặc định 50 ms) ở 38400 bit/s: FC03 3 register mất khoảng 5 ms; mỗi FC05 khoảng 4 ms.
+
+**Tùy chọn:** `CONFIG_ROTARY_PLC_WRITE_COUNT` = 5 cho board ghi thêm D0010–D0014 bằng FC16 mỗi lần trao đổi. Mặc định là 0 (không ghi).
+
+| Register | Word | Nội dung |
+|---|---|---|
+| 10 | D0010 | Word đầu ra (giống coil) |
+| 11 | D0011 | Heartbeat board, dùng cho watchdog ở mục 5 |
+| 12 | D0012 | Kết quả: 0 chưa có, 1 OK, 2 NG, 3 lỗi, 4 bị dừng, 10 đang chạy |
+| 13 | D0013 | ΔH của chu trình cuối, µm (có dấu, giới hạn ±32767) |
+| 14 | D0014 | Số chu trình (16 bit thấp) |
+
+## 5. Chương trình PLC (XG5000)
+
+Chương trình của bạn (2026-11-28) gồm ba lệnh, cùng điều kiện luôn đúng (cờ `_ON`):
+
+```
+MOV  P000  D000      ; đầu vào P0000-P000F -> D0000 (board đọc)
+MOV  M000  P002      ; coil M0000-M000F (board ghi) -> đầu ra P0020-P002F
+MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
+```
+
+**Điểm cần lưu ý:**
+- Với chương trình này, nếu board treo hoặc mất nguồn, PLC giữ nguyên đầu ra cuối cùng: van đầu đo vẫn hạ, đèn xanh vẫn sáng. Trục thì không quay nữa, vì nó chỉ chạy theo lệnh của board, còn driver tự tắt khi mất EtherCAT.
+- Nếu muốn PLC tự tắt đầu ra khi mất board, đặt `CONFIG_ROTARY_PLC_WRITE_COUNT` = 5 rồi thêm watchdog trên D0011. **Gốc thời gian của timer chưa kiểm tra.**
+
+```
+(D0011 <> D0021)     MOV  D0011  D0021  ; board còn sống: nhớ giá trị
+                     RST  T0000
+(D0011 =  D0021)     TON  T0000  10     ; không đổi 1 s (timer 100 ms) -> mất board
+(NOT T0000)          MOV  M000   P002   ; thay cho lệnh MOV M000 P002 ở trên
+(T0000)              MOV  h0004  P002   ; mất board: chỉ bật đèn đỏ Y2
+```
+
+- Heartbeat PLC (tùy chọn): `(sườn lên _T100MS) INC D0001`. Khi có heartbeat, nếu PLC chuyển sang STOP nhưng cổng Cnet vẫn trả lời, board vẫn nhận ra (sau T06).
+
+## 6. Thử
+
+- **Chưa có PLC:** `seq cfg plc off`, rồi `seq start`. Vẫn cần trục ở OP, đầu đo trả lời, và đã teach P01–P04.
+- **Có PLC:**
+  - `plc` in D0000–D0002. Nhấn từng nút và xem bit tương ứng đổi.
+  - `seq out <hex>` (chỉ khi máy đứng yên) đặt word đầu ra để thử từng đèn, còi và van. Ví dụ `seq out 0010` bật đèn OK (Y4). `seq out off` trả đầu ra về cho trình tự.
+  - `seq` in word đầu ra yêu cầu (M000) cạnh word đọc lại (D0002). Hai số phải bằng nhau.
+- `seq` in trạng thái, H1–H4, ΔH, kết quả và bộ đếm.
+- **Ngày 2026-11-28**, trên board không có trục, PLC hay đầu đo:
+  - Trình tự chạy và báo đúng lý do chưa sẵn sàng: "PLC not answering"; ở chế độ `plc off` là "EtherCAT not in OP".
+  - Word đầu ra là 0x0002 (đèn vàng nhấp nháy); `seq out 0011` đổi được word này.
+  - Test host đạt cả FC05.
+  - **Chưa ghi coil vào PLC thật, chưa chạy một chu trình nào.**

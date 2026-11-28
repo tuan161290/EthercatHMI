@@ -191,12 +191,18 @@ static void test_modbus(void)
     script_bin(a6, with_crc(a6, 6));
     CHECK(mb_write_register(&mb, 1, 5, 0x1234) == MB_OK);
 
+    /* FC05: coil 4 on is FF00, the answer echoes the request */
+    uint8_t a8[8] = { 0x01, 0x05, 0x00, 0x04, 0xFF, 0x00 };
+    script_bin(a8, with_crc(a8, 6));
+    CHECK(mb_write_coil(&mb, 1, 4, true) == MB_OK);
+    CHECK(s_f.tx_len == 8 && s_f.tx[1] == 0x05 && s_f.tx[3] == 0x04 && s_f.tx[4] == 0xFF && s_f.tx[5] == 0x00);
+
     /* FC01: 10 coils in 2 data bytes */
     uint8_t a7[8] = { 0x01, 0x01, 0x02, 0xCD, 0x01 };
     script_bin(a7, with_crc(a7, 5));
     uint8_t bits[2];
     CHECK(mb_read_coils(&mb, 1, 0, 10, bits) == MB_OK && bits[0] == 0xCD && bits[1] == 0x01);
-    CHECK(mb.n_ok == 4 && mb.n_exception == 1 && mb.n_timeout == 1 && mb.n_crc == 1 && mb.n_frame == 1);
+    CHECK(mb.n_ok == 5 && mb.n_exception == 1 && mb.n_timeout == 1 && mb.n_crc == 1 && mb.n_frame == 1);
 }
 
 int main(void)
