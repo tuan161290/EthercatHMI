@@ -1,0 +1,97 @@
+# App Rotary: trục xoay step EtherCAT, đầu đo độ cao và PLC Modbus
+
+App `firmware/apps/rotary` (project `ehmi_rotary`, build ở `<ổ>:\esp\build\ehmi_rotary`) dựa trên General App. Nó thêm:
+
+- **Một trục xoay:** driver step closed-loop Leadshine CL3B-EC (đã có ESI và catalog). Phần trục dùng nguyên `app_core`: topology Scan → Accept, Manual › Jog, Settings › Servo. Đặt Unit = deg và Distance/Rev = 360 / tỉ số truyền trong Settings › Servo.
+- **Đầu đo độ cao:** bộ giao tiếp Keyence DL-RS1A (RS-232C), nối qua một cáp USB-RS232.
+- **PLC:** Modbus RTU, board là master, nối qua cáp USB-RS232 thứ hai.
+- Hai cáp (chip Prolific PL2303) cắm vào một hub USB, hub cắm vào cổng **USB3 "High Speed" Type-C** (HS OTG). Cổng USB2 "Full Speed" vẫn để nạp firmware và mở console như cũ.
+
+Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chưa có (xem mục 6).
+
+## 1. Hub USB và Full Speed
+
+- PL2303 là thiết bị Full Speed (12 Mbit/s).
+- Lõi USB DWC của P4 **không có split transaction** (`OTG_SINGLE_POINT = 1`). Vì vậy một thiết bị FS nằm sau hub High Speed sẽ không chạy. Tài liệu IDF 5.5.4 `usb_host.rst:54` ghi: "No Transaction Translator layer (No FS/LS Devices support when a Hub is attached to HS Host)".
+- Cách xử lý: cho cổng gốc chạy **chỉ Full Speed** (bit HCFG.FSLSSupp). Khi đó hub USB 2.0 cũng chạy ở FS và không cần Transaction Translator.
+  - esp-usb 1.6.0 có sẵn tùy chọn này (`usb_host_config_t.fsls_only`). Nhưng nó cần HAL của IDF master (commit e8032f6, 2026-09-11, `USB_DWC_HAL_INIT_HAS_CONFIG`), mà IDF 6.1 chưa có. Trên 6.1, `fsls_only = true` trả về `ESP_ERR_NOT_SUPPORTED` (`espressif__usb/src/hcd_dwc.c:1637`).
+  - Vì vậy `components/usb_serial` tự đặt bit này. `-Wl,--wrap` chặn `usb_dwc_hal_init` và `usb_dwc_hal_core_soft_reset`. Bit được ghi khi lõi đã ở host mode, trước khi hết debounce 250 ms và port bị reset. Lên một IDF có `USB_DWC_HAL_INIT_HAS_CONFIG` thì code tự chuyển sang `fsls_only`.
+  - **Chưa chạy trên board.** Lệnh `usb` in ra dòng "Root port: Full Speed only" khi bit đã được đặt. Log `usb_ser` in tốc độ của từng thiết bị: hub và cáp đều phải là "full".
+- Hub nhận 5 V từ USB5V_IN của board (VBUS của cả hai cổng Type-C nối thẳng vào đó, `docs/BOARD.md` 3.9). Nguồn 5 V phải đủ cho hub và hai cáp.
+
+## 2. Driver PL2303
+
+- esp-usb không có driver PL2303 (chỉ có CH34x, CP210x, FTDI). `components/usb_serial/pl2303.c` mở cáp qua `usb_host_cdc_acm` 2.4.1 như một thiết bị vendor-specific (interface 0: bulk IN/OUT, interrupt IN).
+- Driver phân biệt ba loại chip:
+  - **H:** class 0x02, hoặc EP0 khác 64;
+  - **HX:** trả lời được lệnh đọc trạng thái 0x8080;
+  - **HXN** (dòng G): stall lệnh đó.
+- Lệnh khởi tạo vendor, reset pipe, tắt flow control, SET_LINE_CODING (0x20), DTR và RTS lấy theo driver mã nguồn mở (Linux `drivers/usb/serial/pl2303.c`). Trong repo không có datasheet của Prolific.
+- **Chưa thử với cáp thật.** Cáp PL2303 "nhái" (HXA giả) có thể không chạy.
+
+## 3. Nhận vai trò từng cáp
+
+Cáp nào là đầu đo, cáp nào là PLC được xác định bằng cách hỏi thử (`apps/rotary/main/field.c`), nên cắm cổng nào của hub cũng được:
+
+1. Task `gauge` đặt line coding của đầu đo rồi gửi `M0`. Cáp nào trả lời (kể cả `ER,M0,..`) là đầu đo.
+2. Task `plc` chỉ hỏi những cáp mà đầu đo đã hỏi mà không có trả lời. Nó đặt line coding của PLC rồi đọc một thanh ghi tại `ROTARY_PLC_READ_ADDR`. Có trả lời (kể cả exception) thì đó là PLC.
+3. Một vai trò bị bỏ khi rút cáp, hoặc sau 20 lần trao đổi lỗi liên tiếp. Khi đó cáp được hỏi lại từ đầu, mỗi giây một lần.
+
+Alarm (mức Warning, không tính 15 s đầu sau khi khởi động và các lần gián đoạn ngắn hơn 5 s):
+
+| Mã | Ý nghĩa |
+|----|---------|
+| G01 | Đầu đo không trả lời / không tìm thấy |
+| P01 | PLC không trả lời / không tìm thấy |
+
+## 4. Keyence DL-RS1A
+
+Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078E.
+
+- **Cổng nối tiếp:** chỉnh bằng DIP switch 1–6 (p.2): 2400–38400 bit/s (mặc định 9600), 7 hoặc 8 bit (mặc định 8), parity none/even/odd (mặc định none), 1 stop bit. Đổi xong phải **tắt bật nguồn**. Các giá trị trong Kconfig `ROTARY_GAUGE_*` phải khớp với DIP switch.
+- **Dây nối:** cáp tùy chọn OP-81283 ra D-sub 9 chân (p.6), cắm thẳng vào cáp USB-RS232. Dài tối đa 15 m.
+- **Lệnh:** `M0` đọc giá trị của mọi amplifier, ví dụ `M0,+012.3456,-000.0010`. `SR`/`SW` đọc và ghi một data number. Preset là data 050, ghi 0 rồi 1 (p.12). Mỗi lệnh phải đợi trả lời xong mới gửi lệnh tiếp (p.14).
+- **Giá trị đặc biệt (p.12):** `+EEE.EEEE` là lỗi amplifier; `+999.9999` / `-999.9999` là vượt dải trên / dưới; `-999.9998` là đang hiện "------".
+- **Đơn vị:** giá trị được lưu với đơn vị 0,0001 (0,1 µm với GT2 tính bằng mm). Bản sổ tay dòng IL (laser) chưa đọc, nên định dạng của IL chưa kiểm tra.
+- Muốn ghi (`SW`, preset) thì công tắc R/W trên DL-RS1A phải ở **RW**. Nếu không, đầu đo trả lỗi 67.
+
+## 5. Modbus RTU
+
+- `components/serial_proto/modbus_rtu.c` hỗ trợ FC01, 02, 03, 04, 05, 06 và 16.
+- Request gửi đi trong một lần ghi. Câu trả lời được đọc đến đúng độ dài mà function code cho biết, không đo khoảng lặng 3,5 ký tự (USB chỉ chia thời gian theo frame 1 ms). Giữa hai giao dịch có nghỉ 5 ms.
+- Địa chỉ đánh số từ 0: holding register 40001 là địa chỉ 0.
+- Kconfig `Rotary app › PLC`: baud, data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ, khối đọc (`READ_ADDR`/`READ_COUNT`) và khối ghi (`WRITE_ADDR`/`WRITE_COUNT`).
+- **Mặc định không ghi gì vào PLC** (`WRITE_COUNT = 0`), vì bảng thanh ghi chưa có. Bố cục ghi tạm thời (`field.c`, `plc_image()`):
+
+| Offset | Nội dung |
+|--------|----------|
+| +0/+1 | giá trị đầu đo ID 00 (int32, 0,0001 mm, word cao trước) |
+| +2 | trạng thái đầu đo |
+| +3 | heartbeat |
+| +4/+5 | vị trí AX1 (int32, đơn vị drive, word cao trước) |
+| +6 | bit trục AX1: 0 enabled, 1 busy, 2 homed, 3 error |
+
+## 6. Console
+
+| Lệnh | Việc |
+|------|------|
+| `usb` | Trạng thái cổng gốc. Mỗi cáp: slot, chip, cổng hub, địa chỉ, line coding, vai trò, byte nhận/gửi |
+| `gauge` | Giá trị và trạng thái đầu đo |
+| `gauge preset [id] [reset]` | Preset (hoặc preset reset) amplifier `id` (mặc định 00) |
+| `gauge raw SR 00 000` | Gửi một dòng lệnh thô (các tham số nối bằng dấu phẩy) |
+| `plc` | Trạng thái PLC và các thanh ghi đọc được mỗi chu kỳ |
+| `plc r <addr> [n]` | Đọc n holding register (FC03) |
+| `plc w <addr> <val>` | Ghi một holding register (FC06) |
+
+## 7. Kiểm thử
+
+- `python firmware/tools/serial_proto_test.py` build `serial_proto` bằng MSVC và chạy với một cổng giả có kịch bản trả lời. Các trường hợp được kiểm: parse giá trị và giá trị đặc biệt, M0/ER/SR/preset, time-out, CRC, exception, sai slave, FC01/06/16. Kết quả ngày 2026-11-28: đạt hết.
+- `ehmi_rotary` build sạch trên IDF 6.1 (2026-11-28). File map cho thấy HCD gọi `__wrap_usb_dwc_hal_init`.
+- **Chưa chạy trên board:** FS-only qua hub, driver PL2303, DL-RS1A thật, PLC thật.
+
+## 8. Còn mở
+
+- Model và hãng PLC, bảng thanh ghi, ai ra lệnh cho ai (PLC ra lệnh đo hay board tự chạy trình tự).
+- Trình tự máy: quay đến những góc nào, đo ở đâu, xử lý kết quả ra sao.
+- Trang HMI cho đầu đo và PLC. `app_core` chưa có chỗ để app thêm trang riêng.
+- Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

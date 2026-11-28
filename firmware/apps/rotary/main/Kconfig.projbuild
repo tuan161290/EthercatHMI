@@ -1,0 +1,91 @@
+menu "Rotary app"
+
+    menu "Height gauge (Keyence DL-RS1A)"
+        config ROTARY_GAUGE_BAUD
+            int "Baud rate"
+            range 2400 38400
+            default 9600
+            help
+                Must match the DL-RS1A's DIP switches 1-3 (DL-RS1A manual 96078E p.2; factory
+                setting 9600). 2400, 4800, 9600, 19200 or 38400.
+
+        config ROTARY_GAUGE_DATA_BITS
+            int "Data bits"
+            range 7 8
+            default 8
+
+        config ROTARY_GAUGE_PARITY
+            string "Parity (N, E or O)"
+            default "N"
+
+        config ROTARY_GAUGE_POLL_MS
+            int "Read interval (ms)"
+            range 10 10000
+            default 50
+            help
+                Time between two M0 reads. An M0 answer takes about 4 ms plus its transmission
+                time (21 ms for one amplifier at 9600 bit/s; manual p.16-17).
+    endmenu
+
+    menu "PLC (Modbus RTU, this board is the master)"
+        config ROTARY_PLC_BAUD
+            int "Baud rate"
+            default 9600
+
+        config ROTARY_PLC_DATA_BITS
+            int "Data bits"
+            range 7 8
+            default 8
+
+        config ROTARY_PLC_PARITY
+            string "Parity (N, E or O)"
+            default "N"
+
+        config ROTARY_PLC_STOP_BITS
+            int "Stop bits"
+            range 1 2
+            default 1
+
+        config ROTARY_PLC_SLAVE
+            int "Slave address of the PLC"
+            range 1 247
+            default 1
+
+        config ROTARY_PLC_TIMEOUT_MS
+            int "Answer time-out (ms)"
+            range 20 5000
+            default 300
+
+        config ROTARY_PLC_POLL_MS
+            int "Exchange interval (ms)"
+            range 10 10000
+            default 100
+
+        config ROTARY_PLC_READ_ADDR
+            int "First holding register read from the PLC (0-based: 0 = 40001)"
+            range 0 65535
+            default 0
+
+        config ROTARY_PLC_READ_COUNT
+            int "Holding registers read from the PLC each exchange"
+            range 1 32
+            default 8
+
+        config ROTARY_PLC_WRITE_ADDR
+            int "First holding register written to the PLC (0-based)"
+            range 0 65535
+            default 100
+
+        config ROTARY_PLC_WRITE_COUNT
+            int "Holding registers written to the PLC each exchange (0 = write nothing)"
+            range 0 8
+            default 0
+            help
+                Provisional layout until the PLC's register map is known (field.c, plc_image()):
+                +0/+1 gauge ID 00 value (int32, 0.0001 mm, high word first), +2 gauge state,
+                +3 heartbeat, +4/+5 AX1 position (int32, drive units, high word first),
+                +6 AX1 bits (0 enabled, 1 busy, 2 homed, 3 error), +7 reserved.
+                0 by default: never write into a PLC whose map is unknown.
+    endmenu
+
+endmenu

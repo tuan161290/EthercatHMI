@@ -1,0 +1,7 @@
+# USB host on the P4's HS OTG port. Since IDF 6.0 the USB Host Library is a registry component.
+# usb >= 1.6.0 for usb_host_config_t.fsls_only (FS devices behind a hub: the P4 has no
+# Transaction Translator), 1.6.1 fixes a P4 assert on device disconnect (esp-usb CHANGELOG).
+dependencies:
+  idf: ">=6.1,<7.0"
+  espressif/usb: "1.6.1"
+  espressif/usb_host_cdc_acm: "2.4.1"

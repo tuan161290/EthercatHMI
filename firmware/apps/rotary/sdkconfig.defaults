@@ -1,0 +1,8 @@
+# Rotary app: settings of its own, on top of firmware/sdkconfig.defaults (shared by every app).
+CONFIG_HMI_MACHINE_NAME="Rotary gauge"
+CONFIG_HMI_DEMO_DATA=n
+
+# USB host (espressif/usb) for the hub with two PL2303 USB-RS232 cables on the HS OTG port.
+# One external hub, no hub behind it.
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+CONFIG_USB_HOST_HUB_MULTI_LEVEL=n
