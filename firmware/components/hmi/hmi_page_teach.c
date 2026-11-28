@@ -70,10 +70,56 @@ static void build(void);
 
 /* ---- Helpers ---- */
 
+/* The machine's own teach group (hmi_machine.h): one axis, fixed named points. */
+static const hmi_machine_t *fixed_group(void)
+{
+    const hmi_machine_t *mc = hmi_machine();
+    return mc && mc->teach_axis ? mc : NULL;
+}
+
 static int n_groups(void)
 {
+    if (fixed_group()) {
+        return 1;
+    }
     return (s_ax.n_axes + MACHINE_GROUP_AXES - 1) / MACHINE_GROUP_AXES;
 }
+
+/*
+ * A fixed list: exactly the machine's points, named as it names them; missing ones are added at 0
+ * (shown as unsaved until Save).
+ */
+static void fixed_points(const hmi_machine_t *mc)
+{
+    if (mc->n_points == 0) {
+        return;
+    }
+    bool changed = false;
+    const int n = mc->n_points < MACHINE_MAX_POINTS ? mc->n_points : MACHINE_MAX_POINTS;
+    for (int i = 0; i < n; i++) {
+        machine_point_t *p = &s_pts.pt[i];
+        if (i >= s_pts.n_points) {
+            memset(p, 0, sizeof(*p));
+            p->speed_pct = 50;
+            changed = true;
+        }
+        const char *name = mc->point_names ? mc->point_names[i] : NULL;
+        if (name && strncmp(p->name, name, sizeof(p->name) - 1) != 0) {
+            strlcpy(p->name, name, sizeof(p->name));
+            changed = true;
+        }
+    }
+    if (s_pts.n_points != n) {
+        s_pts.n_points = (uint8_t)n;
+        changed = true;
+    }
+    if (changed) {
+        s_dirty = true;
+    }
+}
+
+/* Moves and teaching: only in Manual with no cycle running, when a machine is registered. */
+static bool motion_ok(void);
 
 static const ecat_axis_status_t *gax(int a)
 {
@@ -89,6 +135,16 @@ static void message(const char *text, bool error)
 {
     hmi_set_text(s_t.message, text);
     lv_obj_set_style_text_color(s_t.message, HMI_C(error ? HMI_CRITICAL : HMI_TEXT_2), 0);
+}
+
+static bool motion_ok(void)
+{
+    char why[96];
+    if (hmi_machine_motion_ok(why, sizeof(why))) {
+        return true;
+    }
+    message(why, true);
+    return false;
 }
 
 static void point_no(int i, char *out, size_t len)
@@ -302,7 +358,7 @@ static void teach_confirm_cb(bool ok, void *user)
 static void teach_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_sel >= s_pts.n_points) {
+    if (s_sel >= s_pts.n_points || !motion_ok()) {
         return;
     }
     char title[48], body[320], no[8];
@@ -327,7 +383,7 @@ static void goto_cb(lv_event_t *e)
         go_stop();
         return;
     }
-    if (code != LV_EVENT_PRESSED || s_sel >= s_pts.n_points) {
+    if (code != LV_EVENT_PRESSED || s_sel >= s_pts.n_points || !motion_ok()) {
         return;
     }
     for (int a = 0; a < s_t.n_grp; a++) {
@@ -473,6 +529,10 @@ static void discard_cb(bool ok, void *user)
 static void group_cb(lv_event_t *e)
 {
     (void)e;
+    if (fixed_group()) {
+        message("This machine teaches only these points.", false);
+        return;
+    }
     if (n_groups() < 2) {
         message("All axes are in one group.", false);
         return;
@@ -493,7 +553,7 @@ static void jog_cb(lv_event_t *e)
     const int a = v / 2;
     const int dir = (v % 2) ? 1 : -1;
     const ecat_axis_status_t *x = gax(a);
-    if (x == NULL) {
+    if (x == NULL || !motion_ok()) {
         return;
     }
     if (!x->enabled) {
@@ -580,8 +640,13 @@ static void left_card(lv_obj_t *col)
     lv_obj_set_style_pad_left(grp, 12, 0);
     lv_obj_set_style_pad_right(grp, 10, 0);
     char t[48];
-    snprintf(t, sizeof(t), "Group %d \xC2\xB7 %s", s_group + 1, gax(0)->name);
-    if (s_t.n_grp > 1) {
+    const hmi_machine_t *fx = fixed_group();
+    if (fx) {
+        snprintf(t, sizeof(t), "%s", fx->teach_title ? fx->teach_title : gax(0)->name);
+    } else {
+        snprintf(t, sizeof(t), "Group %d \xC2\xB7 %s", s_group + 1, gax(0)->name);
+    }
+    if (!fx && s_t.n_grp > 1) {
         snprintf(t + strlen(t), sizeof(t) - strlen(t), "\xE2\x80\x93%s", gax(s_t.n_grp - 1)->name);
     }
     s_t.group_label = hmi_label(grp, t, HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
@@ -595,11 +660,13 @@ static void left_card(lv_obj_t *col)
         hmi_show(s_t.unsaved, true);
     }
     hmi_spacer(top);
-    lv_obj_t *add = hmi_control(top, LV_SIZE_CONTENT, HMI_TOUCH_H);
-    lv_obj_set_style_pad_hor(add, 16, 0);
-    hmi_icon(add, HMI_ICON_PLUS, HMI_ICON_BTN, HMI_TEXT);
-    hmi_label(add, "Add", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
-    lv_obj_add_event_cb(add, add_cb, LV_EVENT_CLICKED, NULL);
+    if (!(fx && fx->n_points)) {
+        lv_obj_t *add = hmi_control(top, LV_SIZE_CONTENT, HMI_TOUCH_H);
+        lv_obj_set_style_pad_hor(add, 16, 0);
+        hmi_icon(add, HMI_ICON_PLUS, HMI_ICON_BTN, HMI_TEXT);
+        hmi_label(add, "Add", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+        lv_obj_add_event_cb(add, add_cb, LV_EVENT_CLICKED, NULL);
+    }
     lv_obj_t *save = hmi_filled_button(top, HMI_TOUCH_H, HMI_ACCENT, 4);
     lv_obj_set_width(save, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_hor(save, 18, 0);
@@ -648,10 +715,13 @@ static void point_card(lv_obj_t *col)
     lv_obj_set_flex_grow(s_t.sel_name, 1);
     lv_label_set_long_mode(s_t.sel_name, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(s_t.sel_name, lv_font_get_line_height(hmi_font(HMI_FS_HEAD, HMI_SEMIBOLD)));
-    lv_obj_t *del = hmi_control(title, LV_SIZE_CONTENT, 44);
-    lv_obj_set_style_pad_hor(del, 14, 0);
-    hmi_label(del, "Delete", HMI_FS_BODY, HMI_REGULAR, HMI_CRITICAL);
-    lv_obj_add_event_cb(del, delete_cb, LV_EVENT_CLICKED, NULL);
+    const hmi_machine_t *fx = fixed_group();
+    if (!(fx && fx->n_points)) {
+        lv_obj_t *del = hmi_control(title, LV_SIZE_CONTENT, 44);
+        lv_obj_set_style_pad_hor(del, 14, 0);
+        hmi_label(del, "Delete", HMI_FS_BODY, HMI_REGULAR, HMI_CRITICAL);
+        lv_obj_add_event_cb(del, delete_cb, LV_EVENT_CLICKED, NULL);
+    }
 
     lv_obj_t *tbl = hmi_box(c, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_width(tbl, LV_PCT(100));
@@ -758,16 +828,38 @@ static void build(void)
         return;
     }
 
-    if (s_group >= n_groups()) {
+    const hmi_machine_t *fx = fixed_group();
+    if (fx) {
         s_group = 0;
-    }
-    const int first = s_group * MACHINE_GROUP_AXES;
-    for (int a = 0; a < MACHINE_GROUP_AXES && first + a < s_ax.n_axes; a++) {
-        s_t.idx[a] = (uint8_t)(first + a);
-        s_t.n_grp++;
+        for (uint8_t i = 0; i < s_ax.n_axes; i++) {
+            if (strcmp(s_ax.axis[i].name, fx->teach_axis) == 0) {
+                s_t.idx[0] = i;
+                s_t.n_grp = 1;
+                break;
+            }
+        }
+        if (s_t.n_grp == 0) {
+            char t[96];
+            snprintf(t, sizeof(t), "The machine teaches the points of %s, which is not on the bus.", fx->teach_axis);
+            hmi_tag_set(s_t.status_tag, "Axis missing", HMI_CAUTION_BG, HMI_CAUTION);
+            hmi_info_card(root, "No axis to teach", t, "Open EtherCAT settings", open_ethercat_cb);
+            return;
+        }
+    } else {
+        if (s_group >= n_groups()) {
+            s_group = 0;
+        }
+        const int first = s_group * MACHINE_GROUP_AXES;
+        for (int a = 0; a < MACHINE_GROUP_AXES && first + a < s_ax.n_axes; a++) {
+            s_t.idx[a] = (uint8_t)(first + a);
+            s_t.n_grp++;
+        }
     }
     if (!group_matches()) {
         load_group();
+    }
+    if (fx) {
+        fixed_points(fx);
     }
     if (s_sel >= s_pts.n_points) {
         s_sel = 0;

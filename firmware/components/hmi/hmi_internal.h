@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <time.h>
 #include "hmi.h"
+#include "hmi_machine.h"
 #include "lvgl.h"
 #include "machine_params.h"
 #include "sdkconfig.h"
@@ -249,10 +250,25 @@ typedef enum {
 void hmi_shell_create(void);
 void hmi_shell_show(hmi_page_t page);
 
-/** Machine mode/state shown in the title-bar chips. */
+/** Machine mode/state shown in the title-bar chips (from the registered machine when there is one). */
 void hmi_shell_set_machine(bool auto_mode, bool running);
 bool hmi_shell_auto_mode(void);
 bool hmi_shell_running(void);
+/** Build the page on the screen again (after hmi_machine_register()). */
+void hmi_shell_reload(void);
+
+/* ---- The registered machine (hmi_machine.c, hmi_machine.h) ---- */
+/** @return the machine, or NULL (General App) */
+const hmi_machine_t *hmi_machine(void);
+/** @return false without a machine (`out` is then zeroed) */
+bool hmi_machine_status(hmi_mc_status_t *out);
+bool hmi_machine_command(hmi_mc_cmd_t cmd, char *why, size_t len);
+/** May the HMI move an axis now? Without a machine always; else only in Manual with no cycle running. */
+bool hmi_machine_motion_ok(char *why, size_t len);
+/** Main page of a registered machine (hmi_page_main_mc.c). */
+void hmi_page_main_mc_create(lv_obj_t *page);
+/** IO monitor of a machine with its own IO list (hmi_page_io_mc.c). */
+void hmi_page_io_mc_create(lv_obj_t *page);
 
 /** Page header row: title, then optional caption; returns the row so pages can add actions. */
 lv_obj_t *hmi_page_header(lv_obj_t *page, const char *title, const char *caption, uint32_t caption_color);

@@ -128,6 +128,17 @@ static void send(uint8_t code, int8_t dir, int32_t position, double rpm)
     }
 }
 
+/* Motion from this page: only in Manual with no cycle running, when a machine is registered. */
+static bool motion_ok(void)
+{
+    char why[96];
+    if (hmi_machine_motion_ok(why, sizeof(why))) {
+        return true;
+    }
+    set_text(s_m.message, why);
+    return false;
+}
+
 /* ---- Jog ---- */
 
 static void jog_send(void)
@@ -167,13 +178,16 @@ static void jog_event_cb(lv_event_t *e)
     if (s_mode == MODE_CONTINUOUS) {
         if (code == LV_EVENT_PRESSED) {
             jog_stop();
+            if (!motion_ok()) {
+                return;
+            }
             s_m.jog_dir = dir;
             jog_send();
             s_m.jog_timer = lv_timer_create(jog_timer_cb, JOG_REFRESH_MS, NULL);
         } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
             jog_stop();
         }
-    } else if (code == LV_EVENT_CLICKED) {
+    } else if (code == LV_EVENT_CLICKED && motion_ok()) {
         hmi_scale_t sc;
         scale(a, &sc);
         send(ECAT_AXIS_MOVE_REL, 0, hmi_from_pos(&sc, dir * s_steps[s_step]), hmi_manual_speed_rpm(a->name));
@@ -186,7 +200,7 @@ static void servo_cb(lv_event_t *e)
 {
     (void)e;
     const ecat_axis_status_t *a = cur();
-    if (a) {
+    if (a && (a->enabled || motion_ok())) {
         send(a->enabled ? ECAT_AXIS_DISABLE : ECAT_AXIS_ENABLE, 0, 0, 0);
     }
 }
@@ -194,7 +208,9 @@ static void servo_cb(lv_event_t *e)
 static void home_cb(lv_event_t *e)
 {
     (void)e;
-    send(ECAT_AXIS_HOME, 0, 0, 0);
+    if (motion_ok()) {
+        send(ECAT_AXIS_HOME, 0, 0, 0);
+    }
 }
 
 static void stop_cb(lv_event_t *e)
@@ -219,7 +235,7 @@ static void go_cb(lv_event_t *e)
     }
     if (a->busy) {
         send(ECAT_AXIS_STOP, 0, 0, 0);
-    } else {
+    } else if (motion_ok()) {
         hmi_scale_t sc;
         scale(a, &sc);
         send(ECAT_AXIS_MOVE_ABS, 0, hmi_from_pos(&sc, s_target), hmi_manual_speed_rpm(a->name));
@@ -509,8 +525,13 @@ lv_obj_t *hmi_manual_header(lv_obj_t *root, hmi_manual_view_t view)
     lv_obj_t *interp = hmi_pill(pills, "Interpolation", view == HMI_MANUAL_INTERP, true);
     lv_obj_add_event_cb(interp, pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)HMI_MANUAL_INTERP);
 #endif
-    hmi_pill(pills, "Actuators", false, false);
-    hmi_pill(pills, "Homing", false, false);
+    const hmi_machine_t *mc = hmi_machine();
+    if (mc == NULL || !mc->no_actuators) {
+        hmi_pill(pills, "Actuators", false, false);
+    }
+    if (mc == NULL || !mc->no_homing) {
+        hmi_pill(pills, "Homing", false, false);
+    }
     lv_obj_add_event_cb(jog, pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)HMI_MANUAL_JOG);
     lv_obj_add_event_cb(teach, pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)HMI_MANUAL_TEACH);
     hmi_spacer(row);

@@ -94,6 +94,7 @@ typedef struct {
 /* Console requests */
 static volatile bool s_req_start, s_req_stop, s_req_reset;
 static volatile int32_t s_force_out = -1; /* "seq out": output word while idle, -1 = off */
+static volatile bool s_auto = true;       /* Auto: two-hand start; Manual: no start, HMI motion allowed */
 
 static SemaphoreHandle_t s_lock;
 static seq_cfg_t s_cfg;
@@ -339,6 +340,9 @@ static uint16_t inputs(const seq_cfg_t *c)
 /* @return NULL when a cycle may start, else why not */
 static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
 {
+    if (!s_auto) {
+        return "Manual mode";
+    }
     if (!plc_ok) {
         return "PLC not answering";
     }
@@ -823,6 +827,27 @@ static void seq_task(void *arg)
         s_pub.inputs = in;
         s_pub.outputs = out;
         s_pub.outputs_echo = (c.flags & SEQ_F_NO_PLC) ? 0 : s_field.plc_regs[RIO_R_OUT_ECHO];
+        s_pub.auto_mode = s_auto;
+        s_pub.force = s_force_out >= 0 && s_step == ST_IDLE;
+        if (s_step != ST_IDLE && s_step != ST_ALARM) {
+            /* 25 % per check position; within one, the steps after the move */
+            static const uint8_t in_point[] = {
+                [ST_MOVE] = 0, [ST_PROBE_DOWN] = 8, [ST_SETTLE] = 12, [ST_READ] = 18, [ST_PROBE_UP] = 23,
+            };
+            uint8_t p = 0;
+            if (s_step == ST_RETURN) {
+                p = 95;
+            } else if (s_step == ST_PROBE_UP_LAST) {
+                p = 99;
+            } else if (s_step >= ST_MOVE && s_step <= ST_PROBE_UP) {
+                p = (uint8_t)(s_point * 25 + in_point[s_step]);
+            }
+            s_pub.progress = p;
+            s_pub.elapsed_ms = (uint32_t)((now_us() - s_cycle_t0) / 1000);
+        } else {
+            s_pub.progress = 0;
+            s_pub.elapsed_ms = 0;
+        }
         xSemaphoreGive(s_lock);
         field_plc_write(w, RIO_W_COUNT);
     }
@@ -966,6 +991,12 @@ static int cmd_seq(int argc, char **argv)
         s_req_reset = true;
         return 0;
     }
+    if (argc >= 3 && strcmp(argv[1], "mode") == 0) {
+        char why[64] = "";
+        bool ok = seq_request(strcmp(argv[2], "manual") == 0 ? SEQ_REQ_MANUAL : SEQ_REQ_AUTO, why, sizeof why);
+        printf("%s\n", ok ? (s_auto ? "Auto" : "Manual") : why);
+        return ok ? 0 : 1;
+    }
     if (argc >= 3 && strcmp(argv[1], "out") == 0) {
         if (strcmp(argv[2], "off") == 0) {
             s_force_out = -1;
@@ -989,6 +1020,7 @@ static int cmd_seq(int argc, char **argv)
                "seq start|stop|reset as the buttons (start skips the two-hand check)\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
+               "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
                "seq count reset      clear the OK/NG counters\n");
         return 1;
     }
@@ -1030,6 +1062,62 @@ static int cmd_seq(int argc, char **argv)
 /* ------------------------------------------------------------------------------------------ */
 /* API                                                                                         */
 /* ------------------------------------------------------------------------------------------ */
+
+static void set_why(char *why, size_t len, const char *text)
+{
+    if (why && len) {
+        strlcpy(why, text, len);
+    }
+}
+
+bool seq_request(seq_req_t req, char *why, size_t why_len)
+{
+    switch (req) {
+    case SEQ_REQ_STOP:
+        s_req_stop = true;
+        return true;
+    case SEQ_REQ_RESET:
+        s_req_reset = true;
+        return true;
+    case SEQ_REQ_AUTO:
+        s_force_out = -1; /* forced outputs go back to the sequence */
+        s_auto = true;
+        return true;
+    case SEQ_REQ_MANUAL:
+        if (running() || s_step == ST_STOP) {
+            set_why(why, why_len, "A cycle is running. Stop it first.");
+            return false;
+        }
+        s_auto = false;
+        return true;
+    case SEQ_REQ_COUNT_RESET:
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_pub.total = s_pub.ok = s_pub.ng = 0;
+        xSemaphoreGive(s_lock);
+        counters_save();
+        return true;
+    }
+    set_why(why, why_len, "Unknown request.");
+    return false;
+}
+
+bool seq_force_outputs(bool on, uint16_t word, char *why, size_t why_len)
+{
+    if (!on) {
+        s_force_out = -1;
+        return true;
+    }
+    if (s_auto) {
+        set_why(why, why_len, "The machine is in Auto. Switch to Manual first.");
+        return false;
+    }
+    if (s_step != ST_IDLE) {
+        set_why(why, why_len, "Not while a cycle runs or an alarm is active.");
+        return false;
+    }
+    s_force_out = word;
+    return true;
+}
 
 void seq_read(seq_status_t *out)
 {

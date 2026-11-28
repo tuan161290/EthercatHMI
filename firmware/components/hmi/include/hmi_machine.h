@@ -1,0 +1,125 @@
+/*
+ * What a machine app tells the HMI about its machine, so the shared pages show that machine:
+ *   - Main: cycle state, step, progress, last result with its measured values, counters, mode,
+ *     Stop / Reset (and Start only if the machine allows a start from the screen);
+ *   - Manual: motion only in Manual mode while no cycle runs; pills the machine has no use for hidden;
+ *   - Teaching: a fixed list of named points of one axis;
+ *   - IO monitor: the machine's own IO list (for example a PLC used as remote IO), with force.
+ *
+ * Without hmi_machine_register() (the General App) every page stays as it was.
+ *
+ * Every callback runs in the LVGL task on core 0 and must not block: copy a snapshot, queue a
+ * request.
+ */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    HMI_MC_NOT_READY, /*!< A condition for a start is missing (note says which) */
+    HMI_MC_READY,
+    HMI_MC_RUNNING,
+    HMI_MC_STOPPING,
+    HMI_MC_ALARM,     /*!< Stopped by an error (note says which) */
+} hmi_mc_state_t;
+
+typedef enum {
+    HMI_MC_RES_NONE,
+    HMI_MC_RES_OK,
+    HMI_MC_RES_NG,
+    HMI_MC_RES_ERROR,
+    HMI_MC_RES_ABORTED,
+} hmi_mc_result_t;
+
+typedef enum {
+    HMI_MC_TONE_NORMAL,
+    HMI_MC_TONE_GOOD,   /*!< green */
+    HMI_MC_TONE_BAD,    /*!< red */
+    HMI_MC_TONE_ACCENT, /*!< accent: the value being measured, the max, ... */
+    HMI_MC_TONE_DIM,    /*!< grey: not measured yet */
+} hmi_mc_tone_t;
+
+#define HMI_MC_VALUES 6
+
+typedef struct {
+    char name[16];
+    char value[16];
+    char unit[8];
+    uint8_t tone; /*!< hmi_mc_tone_t */
+} hmi_mc_value_t;
+
+typedef struct {
+    uint8_t state;          /*!< hmi_mc_state_t */
+    bool auto_mode;
+    char step[48];          /*!< What the cycle does now, or what it waits for */
+    char note[96];          /*!< Why it cannot start, or the alarm; "" = none */
+    uint8_t progress;       /*!< Cycle progress, 0..100 % */
+    uint32_t cycle_ms;      /*!< Running: time so far; otherwise the last cycle */
+    uint8_t result;         /*!< hmi_mc_result_t of the last cycle */
+    char result_detail[48]; /*!< One line under the result, e.g. the measured difference */
+    char values_title[24];  /*!< Title of the values card */
+    uint8_t n_values;
+    hmi_mc_value_t values[HMI_MC_VALUES];
+    uint32_t total, ok, ng;
+    bool force;             /*!< Outputs forced from the IO monitor */
+} hmi_mc_status_t;
+
+typedef enum {
+    HMI_MC_CMD_START,
+    HMI_MC_CMD_STOP,
+    HMI_MC_CMD_RESET,
+    HMI_MC_CMD_AUTO,
+    HMI_MC_CMD_MANUAL,
+    HMI_MC_CMD_COUNT_RESET,
+} hmi_mc_cmd_t;
+
+/** One IO point of the machine's IO list. */
+typedef struct {
+    const char *addr; /*!< "P0000" */
+    const char *name; /*!< "Start button 1" */
+} hmi_io_ch_t;
+
+typedef struct {
+    /* ---- Main ---- */
+    void (*status)(hmi_mc_status_t *out);
+    /** @return false if refused; `why` (may be NULL) then says why */
+    bool (*command)(hmi_mc_cmd_t cmd, char *why, size_t why_len);
+    bool screen_start;       /*!< Main shows a Start button; false: start only from the machine's buttons */
+    const char *start_hint;  /*!< Shown instead of the Start button, e.g. "Press both start buttons" */
+
+    /* ---- Manual ---- */
+    bool no_actuators;       /*!< Hide the Actuators pill */
+    bool no_homing;          /*!< Hide the Homing pill (the Jog view keeps its Home button) */
+
+    /* ---- Teaching ---- */
+    const char *teach_axis;          /*!< The one axis of the teach group; NULL = default groups */
+    const char *teach_title;         /*!< Group button text, e.g. "AX1 \xC2\xB7 check positions" */
+    uint8_t n_points;                /*!< Fixed points P01..: no Add, no Delete */
+    const char *const *point_names;  /*!< Name of each fixed point (at most 15 characters) */
+
+    /* ---- IO monitor (n_in = n_out = 0: the EtherCAT couplers as before) ---- */
+    const char *io_source;   /*!< Caption, e.g. "PLC XBM-DN32S" */
+    uint8_t n_in, n_out;     /*!< At most 32 each */
+    const hmi_io_ch_t *in, *out;
+    /** Current IO. @return false while it is not known (`why` says why) */
+    bool (*io_read)(uint32_t *in, uint32_t *out, char *why, size_t why_len);
+    /** Force on with outputs `out`, or off. @return false if refused (`why` says why) */
+    bool (*io_force)(bool on, uint32_t out, char *why, size_t why_len);
+} hmi_machine_t;
+
+/**
+ * Give the HMI the machine (kept as a pointer: it must stay valid). Call once after hmi_start(),
+ * from a task on core 0; the page on the screen is rebuilt.
+ */
+void hmi_machine_register(const hmi_machine_t *m);
+
+#ifdef __cplusplus
+}
+#endif

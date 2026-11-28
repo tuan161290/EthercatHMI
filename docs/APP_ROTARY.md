@@ -70,6 +70,24 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 - Kconfig `Rotary app › PLC`: baud (mặc định 38400), data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ trao đổi (mặc định 50 ms), khối đọc (`READ_ADDR`/`READ_COUNT`, mặc định D0000–D0002), coil đầu ra (`COIL_ADDR`, mặc định M0000) và khối ghi tùy chọn (`WRITE_ADDR`/`WRITE_COUNT`, mặc định không ghi).
 - Bảng địa chỉ và chương trình PLC: `docs/ROTARY_CYCLE_IO.md` mục 4–5.
 
+## 5b. Màn hình (HMI)
+
+App đăng ký máy với HMI dùng chung qua `hmi_machine_register()` (`components/hmi/include/hmi_machine.h`, phần của app ở `apps/rotary/main/app_hmi.c`). Các trang thay đổi như sau:
+
+| Trang | Nội dung |
+|---|---|
+| Main | Trạng thái (Not ready / Ready / Running / Stopping / Alarm), bước đang chạy và vị trí Pxx, lý do chưa sẵn sàng hoặc alarm, thời gian chu trình, thanh tiến độ; kết quả cuối (OK/NG lớn, ΔH so với dung sai); H1–H4 (max/min được đánh dấu), ΔH, dung sai; Total/OK/NG/thời gian chu trình; Auto/Manual, Stop, Reset, "Counters 0" (có hỏi lại), alarm mới nhất. **Không có nút Start**: chỉ start bằng hai nút trên máy |
+| Manual › Jog | Như cũ. Chỉ cho servo on, jog, home, move khi máy ở **Manual** và không có chu trình đang chạy. Servo off và Stop luôn dùng được. Ẩn pill Actuators và Homing |
+| Manual › Teaching | Nhóm chỉ có AX1, cố định 4 điểm: P01 "CHECK 1 / LOAD", P02–P04 "CHECK 2–4". Không có Add/Delete. Teach, Go to và jog chỉ dùng được khi ở Manual |
+| IO monitor | 16 vào / 16 ra của PLC (đọc D0000, và D0002 cho đầu ra thật), có tên và địa chỉ P. Force mode chỉ bật được ở Manual khi máy đứng yên; tắt khi rời trang hoặc khi chuyển sang Auto |
+
+**Auto / Manual** (mặc định là Auto khi bật máy):
+- Ở Manual: hai nút start không chạy chu trình (báo "Manual mode"), còn màn hình được phép di chuyển trục và force đầu ra.
+- Không chuyển sang Manual được khi đang có chu trình chạy.
+- Console: `seq mode auto|manual`.
+
+Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/tools/hmi_sim/sim_build.py run main jog teach io` render các trang với máy giả (`tools/hmi_sim/sim_rotary.c`). Ngày 2026-11-28 đã chụp thêm màn hình Main (Auto và Manual) và IO monitor trên board, chưa có trục, PLC hay đầu đo.
+
 ## 6. Console
 
 | Lệnh | Việc |
@@ -105,5 +123,5 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 
 - Chạy chu trình với trục, đầu đo và PLC thật (chưa chạy lần nào).
 - Dung sai thật của chi tiết (mặc định tạm 0,0200 mm); có dùng xi lanh nhấc đầu đo, cảm biến phôi, cửa che hay không.
-- Trang HMI cho chu trình (H1–H4, ΔH, OK/NG, bộ đếm, cài đặt). `app_core` chưa có chỗ để app thêm trang riêng, và Main page chưa được nối vào logic máy.
+- Trang cài đặt của chu trình (dung sai, số lần đọc, các tùy chọn) trên HMI: hiện chỉ đặt được bằng `seq cfg`.
 - Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

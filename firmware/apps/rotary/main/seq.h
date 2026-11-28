@@ -14,6 +14,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -62,6 +63,10 @@ typedef struct {
     uint32_t total, ok, ng;  /*!< Counters (kept in the machine store) */
     uint16_t inputs, outputs; /*!< PLC IO as the sequence sees and drives it */
     uint16_t outputs_echo;   /*!< The outputs as the PLC drives them (D0002) */
+    bool auto_mode;          /*!< Auto: the start buttons start a cycle. Manual: no start, the HMI may move the axis */
+    uint8_t progress;        /*!< Of the running cycle, 0..100 % */
+    uint32_t elapsed_ms;     /*!< Of the running cycle */
+    bool force;              /*!< Outputs forced (HMI IO monitor or console "seq out") */
 } seq_status_t;
 
 /** Load the settings, name the timers, start the sequence task and register the console command "seq". */
@@ -71,3 +76,20 @@ void seq_read(seq_status_t *out);
 
 void seq_cfg_get(seq_cfg_t *out);
 esp_err_t seq_cfg_set(const seq_cfg_t *cfg);
+
+typedef enum {
+    SEQ_REQ_STOP,
+    SEQ_REQ_RESET,
+    SEQ_REQ_AUTO,
+    SEQ_REQ_MANUAL,       /*!< Refused while a cycle runs */
+    SEQ_REQ_COUNT_RESET,
+} seq_req_t;
+
+/** A request from the HMI. @return false if refused; `why` (may be NULL) says why */
+bool seq_request(seq_req_t req, char *why, size_t why_len);
+
+/**
+ * Force the PLC outputs to `word` (on), or give them back to the sequence (off). Only in Manual
+ * with no cycle running. @return false if refused
+ */
+bool seq_force_outputs(bool on, uint16_t word, char *why, size_t why_len);

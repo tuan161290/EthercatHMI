@@ -1,0 +1,508 @@
+/*
+ * Main page of a registered machine (hmi_machine.h): the same layout as the mockup's "MAIN — Auto"
+ * (hmi_page_main.c), filled from the machine:
+ *   left:  state card (state, step, note, cycle time, progress), last result with the measured
+ *          values, production figures (total, OK, NG, cycle time);
+ *   right: Auto / Manual, Start (only if the machine allows a start from the screen, else a hint
+ *          to use the machine's buttons), Stop, Reset, Reset counters, latest alarm.
+ * Polled every POLL_MS; texts change only when they differ (hmi_set_text).
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include "hmi_internal.h"
+#include "machine_alarm.h"
+
+#define POLL_MS   200
+#define RIGHT_W   256
+#define RESULT_W  214
+#define NONE      "\xE2\x80\x94" /* em dash */
+
+typedef struct {
+    lv_obj_t *root;
+    lv_timer_t *poll;
+    lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
+    lv_obj_t *state, *step, *note, *cycle, *progress;
+    lv_obj_t *res_box, *res_label, *res_detail;
+    lv_obj_t *val_title;
+    lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
+    lv_obj_t *kpi_value[4], *kpi_sub[4];
+    lv_obj_t *seg_auto, *seg_manual;
+    lv_obj_t *alarm_card, *alarm_title, *alarm_text, *alarm_sub;
+    int8_t shown_state, shown_result, shown_mode;
+    uint32_t alarm_gen;
+} ui_t;
+
+static ui_t s_ui;
+
+/* ---- Commands ---- */
+
+static void command(hmi_mc_cmd_t cmd)
+{
+    char why[96];
+    if (!hmi_machine_command(cmd, why, sizeof(why))) {
+        hmi_confirm("Not possible now", why[0] ? why : "The machine refused the command.", "OK", false, NULL, NULL);
+    }
+}
+
+static void on_auto(lv_event_t *e)
+{
+    (void)e;
+    command(HMI_MC_CMD_AUTO);
+}
+
+static void on_manual(lv_event_t *e)
+{
+    (void)e;
+    command(HMI_MC_CMD_MANUAL);
+}
+
+static void on_start(lv_event_t *e)
+{
+    (void)e;
+    command(HMI_MC_CMD_START);
+}
+
+static void on_stop(lv_event_t *e)
+{
+    (void)e;
+    command(HMI_MC_CMD_STOP);
+}
+
+static void on_reset(lv_event_t *e)
+{
+    (void)e;
+    command(HMI_MC_CMD_RESET);
+}
+
+static void count_reset_cb(bool ok, void *user)
+{
+    (void)user;
+    if (ok) {
+        command(HMI_MC_CMD_COUNT_RESET);
+    }
+}
+
+static void on_count_reset(lv_event_t *e)
+{
+    (void)e;
+    hmi_confirm("Reset the counters?", "Total, OK and NG start again from 0.", "Reset counters", true, count_reset_cb,
+                NULL);
+}
+
+static void on_open_alarms(lv_event_t *e)
+{
+    (void)e;
+    hmi_shell_show(HMI_PAGE_ALARMS);
+}
+
+/* ---- Update ---- */
+
+static uint32_t tone_color(uint8_t tone)
+{
+    switch (tone) {
+    case HMI_MC_TONE_GOOD: return HMI_SUCCESS;
+    case HMI_MC_TONE_BAD: return HMI_CRITICAL;
+    case HMI_MC_TONE_ACCENT: return HMI_ACCENT;
+    case HMI_MC_TONE_DIM: return HMI_TEXT_OFF;
+    default: return HMI_TEXT;
+    }
+}
+
+static void segment_style(lv_obj_t *seg, bool selected)
+{
+    lv_obj_t *label = lv_obj_get_child(seg, 0);
+    lv_obj_set_style_bg_opa(seg, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(seg, selected ? HMI_STROKE_OPA : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_font(label, hmi_font(HMI_FS_BODY, selected ? HMI_SEMIBOLD : HMI_REGULAR), 0);
+    lv_obj_set_style_text_color(label, HMI_C(selected ? HMI_ACCENT : HMI_TEXT_2), 0);
+}
+
+static void show_state(const hmi_mc_status_t *st)
+{
+    if (s_ui.shown_state == (int8_t)st->state) {
+        return;
+    }
+    s_ui.shown_state = (int8_t)st->state;
+    static const char *const names[] = {"Not ready", "Ready", "Running", "Stopping", "Alarm"};
+    uint32_t bg = 0xEFEFEF;
+    lv_obj_t *icon = s_ui.ic_stop;
+    uint32_t icolor = HMI_TEXT_2;
+    switch (st->state) {
+    case HMI_MC_READY: icon = s_ui.ic_play; icolor = HMI_TEXT_2; break;
+    case HMI_MC_RUNNING: bg = HMI_SUCCESS_BG; icon = s_ui.ic_play; icolor = HMI_SUCCESS; break;
+    case HMI_MC_STOPPING: bg = HMI_CAUTION_BG; icolor = HMI_CAUTION; break;
+    case HMI_MC_ALARM: bg = HMI_CRITICAL_BG; icon = s_ui.ic_error; break;
+    default: break;
+    }
+    lv_obj_set_style_bg_color(s_ui.disc, HMI_C(bg), 0);
+    lv_obj_set_hidden(s_ui.ic_play, icon != s_ui.ic_play);
+    lv_obj_set_hidden(s_ui.ic_stop, icon != s_ui.ic_stop);
+    lv_obj_set_hidden(s_ui.ic_error, icon != s_ui.ic_error);
+    if (icon != s_ui.ic_error) {
+        hmi_icon_set_color(icon, icolor);
+    }
+    hmi_set_text(s_ui.state, st->state < 5 ? names[st->state] : "?");
+}
+
+static void show_result(const hmi_mc_status_t *st)
+{
+    hmi_set_text(s_ui.res_detail, st->result_detail[0] ? st->result_detail : " ");
+    if (s_ui.shown_result == (int8_t)st->result) {
+        return;
+    }
+    s_ui.shown_result = (int8_t)st->result;
+    const char *text = NONE;
+    uint32_t bg = 0xF3F3F3, fg = HMI_TEXT_2;
+    switch (st->result) {
+    case HMI_MC_RES_OK: text = "OK"; bg = HMI_SUCCESS_BG; fg = HMI_SUCCESS; break;
+    case HMI_MC_RES_NG: text = "NG"; bg = HMI_CRITICAL_BG; fg = HMI_CRITICAL; break;
+    case HMI_MC_RES_ERROR: text = "Error"; bg = HMI_CAUTION_BG; fg = HMI_CAUTION; break;
+    case HMI_MC_RES_ABORTED: text = "Stopped"; break;
+    default: break;
+    }
+    lv_obj_set_style_bg_color(s_ui.res_box, HMI_C(bg), 0);
+    lv_obj_set_style_text_color(s_ui.res_label, HMI_C(fg), 0);
+    lv_obj_set_style_text_font(s_ui.res_label,
+                               hmi_font(st->result == HMI_MC_RES_OK || st->result == HMI_MC_RES_NG ? HMI_FS_HUGE : HMI_FS_HEAD,
+                                        HMI_SEMIBOLD),
+                               0);
+    hmi_set_text(s_ui.res_label, text);
+}
+
+static void show_alarm(void)
+{
+    const uint32_t gen = machine_alarm_gen();
+    if (gen == s_ui.alarm_gen && s_ui.alarm_gen != 0) {
+        return;
+    }
+    s_ui.alarm_gen = gen ? gen : 1;
+    int total = 0, errors = 0, unacked = 0;
+    machine_alarm_counts(&total, &errors, &unacked);
+    if (total == 0) {
+        lv_obj_set_style_bg_color(s_ui.alarm_card, HMI_C(HMI_WHITE), 0);
+        hmi_set_text(s_ui.alarm_title, "Alarms");
+        hmi_set_text(s_ui.alarm_text, "No active alarm");
+        hmi_set_text(s_ui.alarm_sub, " ");
+        return;
+    }
+    machine_alarm_t a;
+    if (machine_alarm_list(&a, 1) < 1) {
+        return;
+    }
+    lv_obj_set_style_bg_color(s_ui.alarm_card, HMI_C(errors ? HMI_CRITICAL_BG : HMI_CAUTION_BG), 0);
+    hmi_set_text(s_ui.alarm_title, "Latest alarm");
+    char t[96];
+    snprintf(t, sizeof(t), "%s \xC2\xB7 %s", a.code, a.title);
+    hmi_set_text(s_ui.alarm_text, t);
+    snprintf(t, sizeof(t), "%d active \xC2\xB7 %d not acknowledged", total, unacked);
+    hmi_set_text(s_ui.alarm_sub, t);
+}
+
+static void refresh(void)
+{
+    hmi_mc_status_t st;
+    if (!hmi_machine_status(&st)) {
+        return;
+    }
+    char t[64];
+    show_state(&st);
+    hmi_set_text(s_ui.step, st.step[0] ? st.step : " ");
+    hmi_set_text(s_ui.note, st.note[0] ? st.note : " ");
+    lv_obj_set_style_text_color(s_ui.note, HMI_C(st.state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION), 0);
+    if (st.cycle_ms) {
+        snprintf(t, sizeof(t), "%lu.%02lu s", (unsigned long)(st.cycle_ms / 1000), (unsigned long)(st.cycle_ms % 1000 / 10));
+        hmi_set_text(s_ui.cycle, t);
+    } else {
+        hmi_set_text(s_ui.cycle, NONE);
+    }
+    const int pct = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING ? (st.progress > 100 ? 100 : st.progress) : 0;
+    lv_obj_set_width(s_ui.progress, lv_pct(pct));
+
+    show_result(&st);
+    hmi_set_text(s_ui.val_title, st.values_title[0] ? st.values_title : "Values");
+    for (int i = 0; i < HMI_MC_VALUES; i++) {
+        const bool used = i < st.n_values;
+        lv_obj_set_hidden(s_ui.val_tile[i], !used);
+        if (!used) {
+            continue;
+        }
+        hmi_set_text(s_ui.val_name[i], st.values[i].name);
+        hmi_set_text(s_ui.val_value[i], st.values[i].value[0] ? st.values[i].value : NONE);
+        hmi_set_text(s_ui.val_unit[i], st.values[i].unit[0] ? st.values[i].unit : " ");
+        lv_obj_set_style_text_color(s_ui.val_value[i], HMI_C(tone_color(st.values[i].tone)), 0);
+    }
+
+    snprintf(t, sizeof(t), "%lu", (unsigned long)st.total);
+    hmi_set_text(s_ui.kpi_value[0], t);
+    snprintf(t, sizeof(t), "%lu", (unsigned long)st.ok);
+    hmi_set_text(s_ui.kpi_value[1], t);
+    snprintf(t, sizeof(t), "%lu", (unsigned long)st.ng);
+    hmi_set_text(s_ui.kpi_value[2], t);
+    if (st.total) {
+        snprintf(t, sizeof(t), "Yield %.1f %%", 100.0 * st.ok / st.total);
+        hmi_set_text(s_ui.kpi_sub[1], t);
+        snprintf(t, sizeof(t), "Rate %.1f %%", 100.0 * st.ng / st.total);
+        hmi_set_text(s_ui.kpi_sub[2], t);
+    } else {
+        hmi_set_text(s_ui.kpi_sub[1], "Yield " NONE);
+        hmi_set_text(s_ui.kpi_sub[2], "Rate " NONE);
+    }
+    hmi_set_text(s_ui.kpi_value[3], lv_label_get_text(s_ui.cycle));
+
+    if (s_ui.shown_mode != (int8_t)st.auto_mode) {
+        s_ui.shown_mode = (int8_t)st.auto_mode;
+        segment_style(s_ui.seg_auto, st.auto_mode);
+        segment_style(s_ui.seg_manual, !st.auto_mode);
+    }
+    show_alarm();
+}
+
+static void poll_cb(lv_timer_t *t)
+{
+    (void)t;
+    refresh();
+}
+
+/* ---- Layout ---- */
+
+static void state_card(lv_obj_t *col)
+{
+    lv_obj_t *card = hmi_card(col, 14, 16, 10);
+    lv_obj_set_width(card, LV_PCT(100));
+    lv_obj_t *row = hmi_box(card, LV_FLEX_FLOW_ROW, 12);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    s_ui.disc = hmi_box(row, LV_FLEX_FLOW_ROW, 0);
+    lv_obj_set_size(s_ui.disc, 48, 48);
+    lv_obj_set_style_radius(s_ui.disc, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s_ui.disc, LV_OPA_COVER, 0);
+    lv_obj_set_flex_align(s_ui.disc, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    s_ui.ic_play = hmi_icon(s_ui.disc, HMI_ICON_PLAY, 22, HMI_SUCCESS);
+    s_ui.ic_stop = hmi_icon(s_ui.disc, HMI_ICON_STOP, 20, HMI_TEXT_2);
+    s_ui.ic_error = hmi_icon(s_ui.disc, HMI_ICON_ERROR, 26, HMI_CRITICAL);
+
+    lv_obj_t *text = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_flex_grow(text, 1);
+    s_ui.state = hmi_label(text, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+    s_ui.step = hmi_label(text, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_width(s_ui.step, LV_PCT(100));
+    lv_label_set_long_mode(s_ui.step, LV_LABEL_LONG_MODE_DOTS);
+
+    lv_obj_t *cycle = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_flex_align(cycle, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    hmi_label(cycle, "Cycle", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    s_ui.cycle = hmi_label(cycle, NONE, HMI_FS_LARGE, HMI_SEMIBOLD, HMI_TEXT);
+
+    s_ui.note = hmi_label(card, " ", HMI_FS_BODY, HMI_SEMIBOLD, HMI_CAUTION);
+    lv_obj_set_width(s_ui.note, LV_PCT(100));
+    lv_label_set_long_mode(s_ui.note, LV_LABEL_LONG_MODE_DOTS);
+
+    lv_obj_t *track = hmi_box(card, -1, 0);
+    lv_obj_set_size(track, LV_PCT(100), 4);
+    lv_obj_set_style_radius(track, 2, 0);
+    lv_obj_set_style_bg_color(track, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(track, LV_OPA_10, 0);
+    s_ui.progress = hmi_box(track, -1, 0);
+    lv_obj_set_size(s_ui.progress, 0, 4);
+    lv_obj_set_style_radius(s_ui.progress, 2, 0);
+    lv_obj_set_style_bg_color(s_ui.progress, HMI_C(HMI_ACCENT), 0);
+    lv_obj_set_style_bg_opa(s_ui.progress, LV_OPA_COVER, 0);
+}
+
+static void result_row(lv_obj_t *col)
+{
+    lv_obj_t *row = hmi_box(col, LV_FLEX_FLOW_ROW, 10);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_flex_grow(row, 1);
+
+    /* Last result */
+    lv_obj_t *c = hmi_card(row, 12, 14, 8);
+    lv_obj_set_size(c, RESULT_W, LV_PCT(100));
+    hmi_label(c, "Last result", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    s_ui.res_box = hmi_box(c, LV_FLEX_FLOW_ROW, 0);
+    lv_obj_set_width(s_ui.res_box, LV_PCT(100));
+    lv_obj_set_flex_grow(s_ui.res_box, 1);
+    lv_obj_set_style_radius(s_ui.res_box, 8, 0);
+    lv_obj_set_style_bg_opa(s_ui.res_box, LV_OPA_COVER, 0);
+    lv_obj_set_flex_align(s_ui.res_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    s_ui.res_label = hmi_label(s_ui.res_box, NONE, HMI_FS_HUGE, HMI_SEMIBOLD, HMI_TEXT_2);
+    s_ui.res_detail = hmi_label(c, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_width(s_ui.res_detail, LV_PCT(100));
+    lv_label_set_long_mode(s_ui.res_detail, LV_LABEL_LONG_MODE_WRAP);
+
+    /* Measured values: 3 x 2 tiles */
+    c = hmi_card(row, 12, 14, 8);
+    lv_obj_set_height(c, LV_PCT(100));
+    lv_obj_set_flex_grow(c, 1);
+    s_ui.val_title = hmi_label(c, "Values", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    lv_obj_t *grid = hmi_box(c, -1, 0);
+    lv_obj_set_width(grid, LV_PCT(100));
+    lv_obj_set_flex_grow(grid, 1);
+    lv_obj_set_grid_dsc_array(grid, cols, rows);
+    lv_obj_set_style_pad_column(grid, 8, 0);
+    lv_obj_set_style_pad_row(grid, 8, 0);
+    for (int i = 0; i < HMI_MC_VALUES; i++) {
+        lv_obj_t *tile = hmi_box(grid, LV_FLEX_FLOW_COLUMN, 0);
+        lv_obj_set_grid_cell(tile, LV_GRID_ALIGN_STRETCH, i % 3, 1, LV_GRID_ALIGN_STRETCH, i / 3, 1);
+        lv_obj_set_style_pad_hor(tile, 10, 0);
+        lv_obj_set_style_pad_ver(tile, 6, 0);
+        lv_obj_set_style_radius(tile, 6, 0);
+        lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(tile, 8, 0); /* black at 3 % */
+        lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        s_ui.val_tile[i] = tile;
+        s_ui.val_name[i] = hmi_label(tile, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+        lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);
+        lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+        s_ui.val_value[i] = hmi_label(vr, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+        s_ui.val_unit[i] = hmi_label(vr, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+        lv_obj_set_style_pad_bottom(s_ui.val_unit[i], 3, 0);
+    }
+}
+
+static void kpi(lv_obj_t *parent, int i, const char *caption, uint32_t color)
+{
+    lv_obj_t *c = hmi_card(parent, 10, 12, 2);
+    lv_obj_set_flex_grow(c, 1);
+    lv_obj_set_width(c, 0); /* share the row equally, whatever the text */
+    hmi_label(c, caption, HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    s_ui.kpi_value[i] = hmi_label(c, NONE, HMI_TITLE_PX, HMI_SEMIBOLD, color);
+    s_ui.kpi_sub[i] = hmi_label(c, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+}
+
+static lv_obj_t *segment(lv_obj_t *track, const char *text, lv_event_cb_t cb)
+{
+    lv_obj_t *s = hmi_box(track, LV_FLEX_FLOW_ROW, 0);
+    lv_obj_set_clickable(s, true);
+    lv_obj_set_height(s, HMI_TOUCH_H);
+    lv_obj_set_flex_grow(s, 1);
+    lv_obj_set_style_radius(s, 4, 0);
+    lv_obj_set_style_bg_color(s, HMI_C(HMI_WHITE), 0);
+    lv_obj_set_style_border_width(s, 1, 0);
+    lv_obj_set_style_border_color(s, lv_color_black(), 0);
+    lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_CLICKED, NULL);
+    hmi_label(s, text, HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2);
+    return s;
+}
+
+static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
+{
+    lv_obj_t *track = hmi_box(col, LV_FLEX_FLOW_ROW, 4);
+    lv_obj_set_width(track, LV_PCT(100));
+    lv_obj_set_style_pad_all(track, 3, 0);
+    lv_obj_set_style_radius(track, 6, 0);
+    lv_obj_set_style_bg_color(track, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(track, HMI_TINT_OPA, 0);
+    lv_obj_set_style_border_width(track, 1, 0);
+    lv_obj_set_style_border_color(track, lv_color_black(), 0);
+    lv_obj_set_style_border_opa(track, HMI_STROKE_OPA, 0);
+    s_ui.seg_auto = segment(track, "Auto", on_auto);
+    s_ui.seg_manual = segment(track, "Manual", on_manual);
+
+    lv_obj_t *b;
+    if (mc->screen_start) {
+        b = hmi_filled_button(col, 84, HMI_SUCCESS, 8);
+        lv_obj_add_event_cb(b, on_start, LV_EVENT_CLICKED, NULL);
+        hmi_icon(b, HMI_ICON_PLAY, 26, HMI_WHITE);
+        hmi_label(b, "Start", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_WHITE);
+    } else {
+        lv_obj_t *hint = hmi_card(col, 10, 14, 0);
+        lv_obj_set_size(hint, LV_PCT(100), 84);
+        lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(hint, 12, 0);
+        hmi_icon(hint, HMI_ICON_PLAY, 24, HMI_SUCCESS);
+        lv_obj_t *l = hmi_label(hint, mc->start_hint ? mc->start_hint : "Start on the machine", HMI_FS_BODY,
+                                HMI_SEMIBOLD, HMI_TEXT);
+        lv_obj_set_flex_grow(l, 1);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    }
+
+    b = hmi_filled_button(col, 68, HMI_CRITICAL, 8);
+    lv_obj_add_event_cb(b, on_stop, LV_EVENT_CLICKED, NULL);
+    hmi_icon(b, HMI_ICON_STOP, 22, HMI_WHITE);
+    hmi_label(b, "Stop", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_WHITE);
+
+    lv_obj_t *pair = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
+    lv_obj_set_width(pair, LV_PCT(100));
+    b = hmi_control(pair, 0, 56);
+    lv_obj_set_flex_grow(b, 1);
+    hmi_icon(b, HMI_ICON_RESET, HMI_ICON_BTN, HMI_TEXT);
+    hmi_label(b, "Reset", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+    lv_obj_add_event_cb(b, on_reset, LV_EVENT_CLICKED, NULL);
+    b = hmi_control(pair, 0, 56);
+    lv_obj_set_flex_grow(b, 1);
+    hmi_label(b, "Counters 0", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+    lv_obj_add_event_cb(b, on_count_reset, LV_EVENT_CLICKED, NULL);
+
+    s_ui.alarm_card = hmi_card(col, 12, 14, 4);
+    lv_obj_set_width(s_ui.alarm_card, LV_PCT(100));
+    lv_obj_set_flex_grow(s_ui.alarm_card, 1);
+    lv_obj_set_clickable(s_ui.alarm_card, true);
+    lv_obj_add_style(s_ui.alarm_card, &hmi_st_pressed_dim, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(s_ui.alarm_card, on_open_alarms, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *head = hmi_box(s_ui.alarm_card, LV_FLEX_FLOW_ROW, 8);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    hmi_icon(head, HMI_ICON_BELL, 20, HMI_TEXT);
+    s_ui.alarm_title = hmi_label(head, "Alarms", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    s_ui.alarm_text = hmi_label(s_ui.alarm_card, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+    lv_obj_set_width(s_ui.alarm_text, LV_PCT(100));
+    lv_label_set_long_mode(s_ui.alarm_text, LV_LABEL_LONG_MODE_WRAP);
+    s_ui.alarm_sub = hmi_label(s_ui.alarm_card, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    hmi_spacer(s_ui.alarm_card);
+    lv_obj_t *link = hmi_box(s_ui.alarm_card, LV_FLEX_FLOW_ROW, 4);
+    lv_obj_set_flex_align(link, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    hmi_label(link, "Open alarms", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    hmi_icon(link, HMI_ICON_CHEVRON_RIGHT, 18, HMI_TEXT);
+}
+
+static void deleted_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_ui.poll) {
+        lv_timer_delete(s_ui.poll);
+    }
+    memset(&s_ui, 0, sizeof(s_ui));
+}
+
+void hmi_page_main_mc_create(lv_obj_t *page)
+{
+    const hmi_machine_t *mc = hmi_machine();
+    memset(&s_ui, 0, sizeof(s_ui));
+    s_ui.shown_state = s_ui.shown_result = s_ui.shown_mode = -1;
+    s_ui.root = hmi_box(page, LV_FLEX_FLOW_COLUMN, 12);
+    lv_obj_set_size(s_ui.root, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_event_cb(s_ui.root, deleted_cb, LV_EVENT_DELETE, NULL);
+
+    lv_obj_t *header = hmi_page_header(s_ui.root, "Main", CONFIG_HMI_MACHINE_NAME, HMI_TEXT_2);
+    (void)header;
+
+    lv_obj_t *body = hmi_box(s_ui.root, LV_FLEX_FLOW_ROW, 12);
+    lv_obj_set_width(body, LV_PCT(100));
+    lv_obj_set_flex_grow(body, 1);
+
+    lv_obj_t *left = hmi_box(body, LV_FLEX_FLOW_COLUMN, 10);
+    lv_obj_set_height(left, LV_PCT(100));
+    lv_obj_set_flex_grow(left, 1);
+    state_card(left);
+    result_row(left);
+    lv_obj_t *kpis = hmi_box(left, LV_FLEX_FLOW_ROW, 10);
+    lv_obj_set_width(kpis, LV_PCT(100));
+    kpi(kpis, 0, "Total", HMI_TEXT);
+    kpi(kpis, 1, "OK", HMI_SUCCESS);
+    kpi(kpis, 2, "NG", HMI_CRITICAL);
+    kpi(kpis, 3, "Cycle time", HMI_TEXT);
+    hmi_set_text(s_ui.kpi_sub[0], "Since the last reset");
+    hmi_set_text(s_ui.kpi_sub[3], "Last cycle");
+
+    lv_obj_t *right = hmi_box(body, LV_FLEX_FLOW_COLUMN, 10);
+    lv_obj_set_size(right, RIGHT_W, LV_PCT(100));
+    build_right(right, mc);
+
+    refresh();
+    s_ui.poll = lv_timer_create(poll_cb, POLL_MS, NULL);
+}

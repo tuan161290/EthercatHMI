@@ -211,6 +211,13 @@ static void update_badge(void)
 
 static void shell_timer_cb(lv_timer_t *t)
 {
+    hmi_mc_status_t st;
+    if (hmi_machine_status(&st)) {
+        const bool running = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING;
+        if (st.auto_mode != s_auto || running != s_running) {
+            hmi_shell_set_machine(st.auto_mode, running);
+        }
+    }
     update_clock();
     update_bus_chip();
     update_cpu_chip();
@@ -374,6 +381,22 @@ bool hmi_shell_running(void)
     return s_running;
 }
 
+void hmi_shell_reload(void)
+{
+    if (s_page_area == NULL) {
+        return;
+    }
+    hmi_mc_status_t st;
+    if (hmi_machine_status(&st)) {
+        s_auto = st.auto_mode;
+        s_running = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING;
+        update_machine_chips();
+    }
+    const hmi_page_t page = s_page;
+    s_page = HMI_PAGE_COUNT; /* so hmi_shell_show() builds it again */
+    hmi_shell_show(page);
+}
+
 void hmi_shell_show(hmi_page_t page)
 {
     /* Selecting Settings again leaves its sub-page for the list, as in NavigationView. */
@@ -383,12 +406,21 @@ void hmi_shell_show(hmi_page_t page)
     s_page = page;
     nav_select(page);
     lv_obj_clean(s_page_area);
+    const hmi_machine_t *mc = hmi_machine();
     if (page == HMI_PAGE_MAIN) {
-        hmi_page_main_create(s_page_area);
+        if (mc) {
+            hmi_page_main_mc_create(s_page_area);
+        } else {
+            hmi_page_main_create(s_page_area);
+        }
     } else if (page == HMI_PAGE_MANUAL) {
         hmi_page_manual_create(s_page_area);
     } else if (page == HMI_PAGE_IO) {
-        hmi_page_io_create(s_page_area);
+        if (mc && (mc->n_in || mc->n_out)) {
+            hmi_page_io_mc_create(s_page_area);
+        } else {
+            hmi_page_io_create(s_page_area);
+        }
     } else if (page == HMI_PAGE_ALARMS) {
         hmi_page_alarms_create(s_page_area);
     } else {

@@ -9,10 +9,15 @@
 #include "app_core.h"
 #include "field.h"
 #include "seq.h"
+#include "app_hmi.h"
+#include "sdkconfig.h"
 
 void app_main(void)
 {
     app_core_start(); /* first: the HMI takes its internal RAM before anything else */
     field_start();
     seq_start();
+#if CONFIG_APP_HMI
+    app_hmi_start(); /* the shared HMI pages show this machine */
+#endif
 }

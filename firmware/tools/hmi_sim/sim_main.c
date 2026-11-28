@@ -17,6 +17,7 @@
 static uint16_t s_fb[W * H];
 
 void sim_fake_init(void); /* sim_machine.c */
+void sim_rotary_register(void); /* sim_rotary.c: only with FW_APP=rotary */
 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
@@ -172,6 +173,7 @@ int main(int argc, char **argv)
     hmi_display_init(d, &cfg);
     hmi_theme_init();
     hmi_shell_create();
+    sim_rotary_register();
     pump(500);
 
     const int n = argc > 2 ? argc - 2 : (int)(sizeof(all) / sizeof(all[0]));
