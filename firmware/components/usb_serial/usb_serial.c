@@ -469,6 +469,11 @@ static void open_cable(const ev_t *e)
     in->hub_port = e->hub_port;
     strlcpy(in->chip, pl2303_type_name(type), sizeof in->chip);
     in->baud = 0;
+    /* Counters belong to this cable, not to the one the slot held before. */
+    in->rx_bytes = in->tx_bytes = in->rx_dropped = in->rx_events = 0;
+    in->errors = in->recoveries = in->state_events = 0;
+    in->last_error = 0;
+    in->serial_state = 0;
     in->gen++;
     in->open = true;
     xSemaphoreGive(s_lock);

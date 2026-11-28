@@ -31,7 +31,7 @@ Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chư
 - Hai cáp đã thử ngày 2026-11-28, cả hai bcdDevice 0305, dòng G, được nhận là HXN: 067b:23a3 (PL2303GC) và 067b:23c3 (PL2303GT). Khởi tạo, SET_LINE_CODING và đọc lại (`usb info <slot>`) đều đúng; thanh ghi flow control đọc được 0xFF (không dùng flow control).
   - Khi mở, log có `USBH: Dev N EP 0 STALL` và `cdc_acm_host_send_custom_request ... Control transfer error`. Đó là lệnh dò loại chip bị stall, đúng như dự kiến.
   - Cáp HX đời cũ chưa thử. Cáp PL2303 "nhái" (HXA giả) có thể không chạy.
-- **Lỗi transfer của cáp 23c3:** cứ khoảng 15–40 s, có khi dày hơn, cáp này lại báo lỗi bulk IN (`status 1`), ở cổng hub nào cũng vậy. Cáp 23a3 trên cùng hub không lỗi lần nào. Nguyên nhân chưa rõ.
+- **Lỗi transfer của cáp 23c3:** cứ khoảng 15–40 s, có khi dày hơn, cáp này lại báo lỗi bulk IN (`status 1`), ở cổng hub nào cũng vậy. Cáp 23a3 trên cùng hub không lỗi lần nào. Thay bằng hai cáp 23a3 mới thì soak 90 s ở 115200 không có lỗi nào, và cả phiên chạy khoảng 5 phút cũng vậy. Vậy lỗi nằm ở cáp 23c3 đó (hoặc ở dòng GT), không phải ở board hay hub. **Nên dùng cáp PL2303GC (067b:23a3).**
   - Driver CDC-ACM ngừng nhận sau một lỗi như vậy (`in_xfer_cb()` không gửi lại yêu cầu nhận). Vì vậy `usb_ser` đóng cáp rồi mở pipe mới sau khoảng 22 ms, không gửi lệnh nào vào chip: chip vẫn giữ line coding, và slot cùng `gen` vẫn giữ nguyên.
   - Mỗi lỗi làm mất phần dữ liệu đang truyền lúc đó. Với đầu đo hay PLC thì một lần đọc thất bại, rồi lần đọc sau chạy bình thường.
   - `usb_serial_set_line()` chỉ gửi SET_LINE_CODING khi giá trị đổi, như driver Linux làm. Riêng việc này không hết lỗi.
@@ -101,6 +101,7 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 - Trên board (2026-11-28, board e8:f6:0a:e7:23:1e, hub USB-C ở cổng High Speed, hai cáp PL2303 nối chéo TX–RX):
   - `usb xtest`: 256/256 byte, không sai byte nào, cả hai chiều, ở 9600, 19200, 38400 và 115200. Thời gian khớp với baud (266 ms ở 9600).
   - `usb soak 90 115200`: 15281 khối 64 byte đúng, 3 thiếu, 0 sai. Ba khối thiếu ứng với ba lỗi transfer của cáp 23c3, mỗi lỗi một khối.
+  - Hai cáp 23a3 mới: `usb xtest` đạt ở cả bốn tốc độ; `usb soak 90 115200` cho 15401 khối đúng, 0 thiếu, 0 sai, 0 lỗi transfer. Mỗi cáp nhận khoảng 493 KB.
 - **Chưa thử:** rút cắm cáp khi đang chạy, DL-RS1A thật, PLC thật.
 
 ## 8. Còn mở
