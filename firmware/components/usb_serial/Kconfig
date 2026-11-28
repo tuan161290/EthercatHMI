@@ -1,0 +1,18 @@
+menu "USB serial cables"
+
+    config USB_SERIAL_FSLS_ONLY
+        bool "Run the HS root port as a Full Speed only host"
+        default y
+        help
+            Needed for Full Speed cables (PL2303) behind a USB 2.0 hub: the ESP32-P4's USB core
+            has no split transactions, so it cannot talk to a Full Speed device behind a High
+            Speed hub (include/usb_serial.h). Turn off only to test the hub at High Speed.
+
+    config USB_SERIAL_TRACE
+        bool "Log the root port state from start-up"
+        default n
+        help
+            Logs every change of the HS root port's connect, enable, reset, line state and speed
+            bits and of HCFG.FSLSSupp. Console "usb trace on|off" switches it at run time.
+
+endmenu

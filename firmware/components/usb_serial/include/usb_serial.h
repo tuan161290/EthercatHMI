@@ -64,6 +64,12 @@ const serial_port_t *usb_serial_port(int slot);
 /** Root port state for the console: "FS only", "HS" ... */
 const char *usb_serial_root_text(void);
 
+/** Print the HS USB core's port registers (console "usb regs"). */
+void usb_serial_print_regs(void);
+
+/** Log every change of the root port state from now on (console "usb trace on|off"). */
+void usb_serial_trace(bool on);
+
 #ifdef __cplusplus
 }
 #endif

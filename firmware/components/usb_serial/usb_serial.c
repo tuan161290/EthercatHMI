@@ -9,6 +9,7 @@
 
 #include "usb_serial.h"
 
+#include <stdio.h>
 #include <string.h>
 #include "esp_check.h"
 #include "esp_intr_alloc.h"
@@ -21,6 +22,8 @@
 #include "freertos/task.h"
 #include "hal/usb_dwc_hal.h"
 #include "hal/usb_dwc_ll.h"
+#include "sdkconfig.h"
+#include "soc/usb_dwc_struct.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
 #include "pl2303.h"
@@ -32,6 +35,19 @@ static const char *TAG = "usb_ser";
 #define PRIO_LIB       5
 #define PRIO_CDC       6   /* above the users of the driver (esp-usb: "higher than the application task") */
 #define PRIO_SER       4
+#define PRIO_FS        7   /* above usb_lib: runs while the hub driver waits out the debounce */
+
+/* Kconfig bools as 0/1 (an unset bool is not defined at all). */
+#ifdef CONFIG_USB_SERIAL_FSLS_ONLY
+#define FSLS_ONLY 1
+#else
+#define FSLS_ONLY 0
+#endif
+#ifdef CONFIG_USB_SERIAL_TRACE
+#define TRACE_AT_BOOT 1
+#else
+#define TRACE_AT_BOOT 0
+#endif
 
 typedef struct {
     usb_serial_info_t info;
@@ -57,77 +73,126 @@ typedef struct {
 static slot_t s_slot[USB_SERIAL_MAX_PORTS];
 static SemaphoreHandle_t s_lock;
 static QueueHandle_t s_evq;
-static volatile bool s_fsls_pending;
-static volatile uint8_t s_root_state; /* 0 unknown, 1 FS only, 2 FS only failed */
-
 /* ------------------------------------------------------------------------------------------ */
 /* Full Speed only root port (see usb_serial.h)                                                */
 /* ------------------------------------------------------------------------------------------ */
 
 /*
  * IDF 6.1 does not have IDF master's usb_dwc_hal_init_with_config() (commit e8032f6, 2026-09-11),
- * which sets HCFG.FSLSSupp before each port reset. Until it does, the two HAL calls that set up
- * the core (init at install, soft reset when the root port recovers) are wrapped (-Wl,--wrap in
- * CMakeLists.txt) and mark the bit as pending. HCFG is a host mode register, and the core switches
- * to host mode some milliseconds after set_defaults() forced it, so the bit is written once
- * GINTSTS.CurMod reads host. The soft reset runs inside the HCD's critical section, so the wrapper
- * must not wait there: the "usb_lib" task writes it within 10 ms, long before the hub's connection
- * debounce (CONFIG_USB_HOST_DEBOUNCE_DELAY_MS, 250 ms) ends and the port is reset.
+ * which sets HCFG.FSLSSupp just before each port reset (usb_dwc_hal_port_toggle_reset()). That
+ * function is inline in 6.1, so the "usb_lib" task keeps the bit set instead: every 10 ms, while
+ * the core is a host and the port is neither enabled nor in reset, a cleared FSLSSupp is set
+ * again. The HCD resets the port only after the connection debounce
+ * (CONFIG_USB_HOST_DEBOUNCE_DELAY_MS, 250 ms), so the bit is set before the device's chirp.
+ *
+ * Seen on the board (2026-11-28): setting it once right after usb_dwc_hal_init() or a core soft
+ * reset (a -Wl,--wrap of both) does not last. HCFG read back 0 later and the hub was enabled at
+ * High Speed: the core re-initialises its host registers when the forced host mode takes effect,
+ * although CurMod already reads host at once.
+ *
+ * Writes only while the port is not enabled: the HCD itself writes HCFG when it enables the port
+ * (DMA mode) and starts the periodic schedule, so no read-modify-write crosses one of those.
  */
-#ifndef USB_DWC_HAL_INIT_HAS_CONFIG
-static usb_dwc_dev_t *volatile s_dwc_hs;
+static volatile uint8_t s_root_state; /* 1 = FS only set */
+static uint32_t s_fsls_writes;
 
-static bool fsls_try_apply(void)
+static void fsls_enforce(void)
 {
-    usb_dwc_dev_t *dev = s_dwc_hs;
-    if (dev == NULL || !dev->gintsts_reg.curmod) {
-        return false;
+#if FSLS_ONLY && !defined(USB_DWC_HAL_INIT_HAS_CONFIG)
+    usb_dwc_dev_t *dev = &USB_DWC_HS;
+    if (!dev->gintsts_reg.curmod) {
+        return;
+    }
+    if (dev->hcfg_reg.fslssupp) {
+        s_root_state = 1;
+        return;
+    }
+    usb_dwc_hprt_reg_t p = { .val = dev->hprt_reg.val };
+    if (p.prtena || p.prtrst) {
+        s_root_state = 0; /* too late for this connection */
+        return;
     }
     usb_dwc_ll_hcfg_set_fsls_supp_only(dev);
-    s_fsls_pending = false;
-    s_root_state = dev->hcfg_reg.fslssupp ? 1 : 2;
-    return true;
-}
-
-static void fsls_mark(usb_dwc_hal_context_t *hal)
-{
-    if (hal->constant_config.hsphy_type == 0) {
-        return; /* Full Speed PHY: nothing to do */
-    }
-    s_dwc_hs = hal->dev;
-    s_fsls_pending = true;
-    (void)fsls_try_apply();
-}
-
-void __real_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id);
-void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal);
-
-void __wrap_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id)
-{
-    __real_usb_dwc_hal_init(hal, port_id);
-    fsls_mark(hal);
-}
-
-void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal)
-{
-    __real_usb_dwc_hal_core_soft_reset(hal);
-    fsls_mark(hal);
-}
+    s_fsls_writes++;
+    s_root_state = dev->hcfg_reg.fslssupp ? 1 : 0;
 #else
-/* The HAL has the option: usb_host_install() sets it (fsls_only). The wraps stay linked. */
-void __real_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id);
-void __real_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal);
-void __wrap_usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id) { __real_usb_dwc_hal_init(hal, port_id); }
-void __wrap_usb_dwc_hal_core_soft_reset(usb_dwc_hal_context_t *hal) { __real_usb_dwc_hal_core_soft_reset(hal); }
-static bool fsls_try_apply(void) { return true; }
+    s_root_state = 1;
 #endif
+}
 
 const char *usb_serial_root_text(void)
 {
-    switch (s_root_state) {
-    case 1: return "Full Speed only";
-    case 2: return "Full Speed only NOT set (HS hub: FS cables will not work)";
-    default: return "starting";
+    if (!FSLS_ONLY) {
+        return "High Speed allowed (CONFIG_USB_SERIAL_FSLS_ONLY off: FS cables behind a hub will not work)";
+    }
+    return s_root_state == 1 ? "Full Speed only" : "Full Speed only NOT set (HS hub: FS cables will not work)";
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Root port diagnostics                                                                       */
+/* ------------------------------------------------------------------------------------------ */
+
+static volatile bool s_trace = TRACE_AT_BOOT;
+
+static const char *speed_text(unsigned spd)
+{
+    return spd == 0 ? "high" : spd == 1 ? "full" : spd == 2 ? "low" : "?";
+}
+
+static void hprt_text(uint32_t v, char *out, size_t len)
+{
+    usb_dwc_hprt_reg_t r = { .val = v };
+    snprintf(out, len, "conn %u ena %u rst %u susp %u pwr %u ovc %u line D+%u D-%u speed %s", r.prtconnsts, r.prtena,
+             r.prtrst, r.prtsusp, r.prtpwr, r.prtovrcurract, r.prtlnsts & 1, (r.prtlnsts >> 1) & 1,
+             speed_text(r.prtspd));
+}
+
+void usb_serial_print_regs(void)
+{
+    usb_dwc_dev_t *d = &USB_DWC_HS;
+    char h[120];
+    hprt_text(d->hprt_reg.val, h, sizeof h);
+    printf("HS DWC: GOTGCTL %08lx GUSBCFG %08lx GINTSTS %08lx (mode %s) HCFG %08lx (FSLSSupp %u)\n",
+           (unsigned long)d->gotgctl_reg.val, (unsigned long)d->gusbcfg_reg.val, (unsigned long)d->gintsts_reg.val,
+           d->gintsts_reg.curmod ? "host" : "device", (unsigned long)d->hcfg_reg.val, d->hcfg_reg.fslssupp);
+    printf("HPRT %08lx: %s\n", (unsigned long)d->hprt_reg.val, h);
+    printf("FSLSSupp written %lu time(s)\n", (unsigned long)s_fsls_writes);
+}
+
+void usb_serial_trace(bool on)
+{
+    s_trace = on;
+}
+
+/* Log every change of the root port's connect/enable/line/speed bits and of FSLSSupp. */
+static void trace_port(void)
+{
+    static uint32_t last = 0xFFFFFFFF;
+    /* conn, ena, rst, line state, pwr, speed; not the write-1-to-clear change bits */
+    uint32_t v = USB_DWC_HS.hprt_reg.val & ((1u << 0) | (1u << 2) | (1u << 8) | (3u << 10) | (1u << 12) | (3u << 17));
+    v |= (uint32_t)USB_DWC_HS.hcfg_reg.fslssupp << 31;
+    if (v != last) {
+        char h[120];
+        hprt_text(v & 0x7FFFFFFF, h, sizeof h);
+        ESP_LOGI(TAG, "root port: %s, FSLSSupp %lu", h, (unsigned long)(v >> 31));
+        last = v;
+    }
+}
+
+/*
+ * Keeps FSLSSupp set and traces the port. A task of its own: the hub driver waits out the
+ * connection debounce and resets the port inside usb_host_lib_handle_events() ("usb_lib"), so a
+ * check between two of those calls comes too late (seen on the board, 2026-11-28).
+ */
+static void usb_fs_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        fsls_enforce();
+        if (s_trace) {
+            trace_port();
+        }
+        vTaskDelay(pdMS_TO_TICKS(2) ? pdMS_TO_TICKS(2) : 1);
     }
 }
 
@@ -136,11 +201,7 @@ static void usb_lib_task(void *arg)
     (void)arg;
     for (;;) {
         uint32_t flags = 0;
-        /* Time-out so a pending FS-only write is made within 10 ms (see above). */
-        (void)usb_host_lib_handle_events(s_fsls_pending ? pdMS_TO_TICKS(10) : pdMS_TO_TICKS(100), &flags);
-        if (s_fsls_pending) {
-            (void)fsls_try_apply();
-        }
+        (void)usb_host_lib_handle_events(portMAX_DELAY, &flags);
     }
 }
 
@@ -375,14 +436,13 @@ esp_err_t usb_serial_start(void)
     const usb_host_config_t hc = {
         .intr_flags = ESP_INTR_FLAG_LOWMED,
 #ifdef USB_DWC_HAL_INIT_HAS_CONFIG
-        .fsls_only = true,
+        .fsls_only = FSLS_ONLY,
 #endif
     };
     ESP_RETURN_ON_ERROR(usb_host_install(&hc), TAG, "usb_host_install");
-#ifdef USB_DWC_HAL_INIT_HAS_CONFIG
-    s_root_state = 1;
-#endif
-    BaseType_t ok = xTaskCreatePinnedToCore(usb_lib_task, "usb_lib", 4096, NULL, PRIO_LIB, NULL, CORE);
+    BaseType_t ok = xTaskCreatePinnedToCore(usb_fs_task, "usb_fs", 3072, NULL, PRIO_FS, NULL, CORE);
+    ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "usb_fs task");
+    ok = xTaskCreatePinnedToCore(usb_lib_task, "usb_lib", 4096, NULL, PRIO_LIB, NULL, CORE);
     ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "usb_lib task");
 
     const cdc_acm_host_driver_config_t dc = {

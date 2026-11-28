@@ -447,8 +447,14 @@ static void print_value(int id, const dl_value_t *v)
 
 static int cmd_usb(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    if (argc >= 2 && strcmp(argv[1], "regs") == 0) {
+        usb_serial_print_regs();
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "trace") == 0) {
+        usb_serial_trace(strcmp(argv[2], "on") == 0);
+        return 0;
+    }
     printf("Root port: %s\n", usb_serial_root_text());
     for (int i = 0; i < USB_SERIAL_MAX_PORTS; i++) {
         usb_serial_info_t in;
@@ -573,7 +579,7 @@ static int cmd_plc(int argc, char **argv)
 static void register_commands(void)
 {
     const esp_console_cmd_t cmds[] = {
-        { .command = "usb", .help = "USB-RS232 cables: slot, chip, hub port, line settings, role", .func = cmd_usb },
+        { .command = "usb", .help = "USB-RS232 cables: slot, chip, hub port, line settings, role | regs | trace on|off", .func = cmd_usb },
         { .command = "gauge", .help = "Height gauge (DL-RS1A): values | preset [id] [reset] | raw <cmd> [args]", .func = cmd_gauge },
         { .command = "plc", .help = "PLC (Modbus RTU): status | r <addr> [n] | w <addr> <val>", .func = cmd_plc },
     };

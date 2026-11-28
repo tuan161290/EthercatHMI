@@ -15,8 +15,9 @@ Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chư
 - Lõi USB DWC của P4 **không có split transaction** (`OTG_SINGLE_POINT = 1`). Vì vậy một thiết bị FS nằm sau hub High Speed sẽ không chạy. Tài liệu IDF 5.5.4 `usb_host.rst:54` ghi: "No Transaction Translator layer (No FS/LS Devices support when a Hub is attached to HS Host)".
 - Cách xử lý: cho cổng gốc chạy **chỉ Full Speed** (bit HCFG.FSLSSupp). Khi đó hub USB 2.0 cũng chạy ở FS và không cần Transaction Translator.
   - esp-usb 1.6.0 có sẵn tùy chọn này (`usb_host_config_t.fsls_only`). Nhưng nó cần HAL của IDF master (commit e8032f6, 2026-09-11, `USB_DWC_HAL_INIT_HAS_CONFIG`), mà IDF 6.1 chưa có. Trên 6.1, `fsls_only = true` trả về `ESP_ERR_NOT_SUPPORTED` (`espressif__usb/src/hcd_dwc.c:1637`).
-  - Vì vậy `components/usb_serial` tự đặt bit này. `-Wl,--wrap` chặn `usb_dwc_hal_init` và `usb_dwc_hal_core_soft_reset`. Bit được ghi khi lõi đã ở host mode, trước khi hết debounce 250 ms và port bị reset. Lên một IDF có `USB_DWC_HAL_INIT_HAS_CONFIG` thì code tự chuyển sang `fsls_only`.
-  - **Chưa chạy trên board.** Lệnh `usb` in ra dòng "Root port: Full Speed only" khi bit đã được đặt. Log `usb_ser` in tốc độ của từng thiết bị: hub và cáp đều phải là "full".
+  - Vì vậy `components/usb_serial` tự đặt bit này. Task `usb_fs` (ưu tiên 7, trên `usb_lib`) kiểm tra mỗi 2 ms: lõi đang ở host mode, port chưa enable và không đang reset mà FSLSSupp là 0 thì ghi lại. Phải là task riêng, vì driver hub chờ debounce 250 ms rồi reset port ngay bên trong `usb_host_lib_handle_events()`. Lên một IDF có `USB_DWC_HAL_INIT_HAS_CONFIG` thì code tự chuyển sang `fsls_only`.
+  - Hai cách làm trước không ăn (đo trên board, 2026-11-28): ghi một lần ngay sau `usb_dwc_hal_init` hoặc soft reset (dùng `-Wl,--wrap`) thì HCFG sau đó đọc lại là 0, vì lõi khởi tạo lại các thanh ghi host khi thật sự vào host mode; còn kiểm tra giữa hai lần gọi `handle_events` thì lại không kịp trước reset.
+  - **Đã chạy trên board (2026-11-28, board e8:f6:0a:e7:23:1e):** hub USB-C và một cáp PL2303 067b:23a3 cắm vào cổng High Speed. FSLSSupp được ghi một lần rồi giữ nguyên, hub và cáp đều ở "full speed", cáp mở ở slot 0. Lệnh `usb` in "Root port: Full Speed only". `usb regs` in các thanh ghi HPRT/HCFG; `usb trace on` (hoặc `CONFIG_USB_SERIAL_TRACE=y`) log mọi thay đổi của cổng gốc.
 - Hub nhận 5 V từ USB5V_IN của board (VBUS của cả hai cổng Type-C nối thẳng vào đó, `docs/BOARD.md` 3.9). Nguồn 5 V phải đủ cho hub và hai cáp.
 
 ## 2. Driver PL2303
@@ -27,7 +28,7 @@ Chưa có trình tự máy và trang HMI riêng. Bảng thanh ghi PLC cũng chư
   - **HX:** trả lời được lệnh đọc trạng thái 0x8080;
   - **HXN** (dòng G): stall lệnh đó.
 - Lệnh khởi tạo vendor, reset pipe, tắt flow control, SET_LINE_CODING (0x20), DTR và RTS lấy theo driver mã nguồn mở (Linux `drivers/usb/serial/pl2303.c`). Trong repo không có datasheet của Prolific.
-- **Chưa thử với cáp thật.** Cáp PL2303 "nhái" (HXA giả) có thể không chạy.
+- Cáp thử ngày 2026-11-28 là 067b:23a3, bcdDevice 0305: dòng G, được nhận là HXN. Khởi tạo và SET_LINE_CODING thành công. Khi mở, log có `USBH: Dev 2 EP 0 STALL` và `cdc_acm_host_send_custom_request ... Control transfer error`: đó là lệnh dò loại chip bị stall đúng như dự kiến. Chưa kiểm tra dữ liệu nhận về (cần nối vòng TX–RX hoặc thiết bị thật). Cáp HX đời cũ chưa thử; cáp PL2303 "nhái" (HXA giả) có thể không chạy.
 
 ## 3. Nhận vai trò từng cáp
 
@@ -87,7 +88,8 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 
 - `python firmware/tools/serial_proto_test.py` build `serial_proto` bằng MSVC và chạy với một cổng giả có kịch bản trả lời. Các trường hợp được kiểm: parse giá trị và giá trị đặc biệt, M0/ER/SR/preset, time-out, CRC, exception, sai slave, FC01/06/16. Kết quả ngày 2026-11-28: đạt hết.
 - `ehmi_rotary` build sạch trên IDF 6.1 (2026-11-28). File map cho thấy HCD gọi `__wrap_usb_dwc_hal_init`.
-- **Chưa chạy trên board:** FS-only qua hub, driver PL2303, DL-RS1A thật, PLC thật.
+- Trên board (2026-11-28): FS-only qua hub và mở một cáp PL2303 dòng G đã chạy; cáp gửi được (tx tăng).
+- **Chưa thử:** nhận dữ liệu, hai cáp cùng lúc, rút cắm cáp, DL-RS1A thật, PLC thật.
 
 ## 8. Còn mở
 
