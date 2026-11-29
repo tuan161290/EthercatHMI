@@ -366,6 +366,13 @@ Các chân RMII **không** đưa ra JP1. Thông tin ngược lại trước đâ
   - đường này không có TVS, cũng không có bảo vệ ngược cực.
 - **Nên cấp vào CN2** (MX1.25 4P): chân 1 VIN, chân 4 GND. Từ đó đi qua Q2 AO3401 và TVS D2 SMBJ6.0CA vào USB5V_IN. Gate của Q2 nối GND, nên Q2 chặn khi cắm ngược cực nhưng không ngăn dòng chảy từ USB5V_IN ra VIN.
 - J4-1 và J5-1 cũng là USB5V_IN, nhưng nối thẳng, không qua Q2.
+- Vị trí trên board theo SPEC p5:
+  - JP1 là số 18, hàng chân 2x13 ở mép trái;
+  - CN2 là số 10 "MX 1.25 4P UART", mép phải, ngay dưới Type-C High Speed;
+  - J5 là số 8 "UART1";
+  - J4 là số 11 "RS-485".
+  
+  Ghép số trên ảnh với tên linh kiện trong SCH là suy luận theo tín hiệu (CN2 có UART0, J5 có TX1/RX1, J4 có A/B), **chưa xác minh**. Ảnh không cho biết chân 1 nằm phía nào: cắm USB rồi đo, chân 1 của CN2 phải có khoảng 5 V, vì Q2 cũng dẫn theo chiều ngược.
 - VBUS của cả hai cổng Type-C nối thẳng USB5V_IN, không có diode. Khi cấp 5 V ngoài mà vẫn cắm PC vào cổng USB2, hai nguồn 5 V bị nối song song và có thể cấp ngược vào cổng USB của PC. Nên chỉ dùng một nguồn tại một thời điểm, hoặc dùng cáp USB đã cắt dây VBUS.
 - **Đo pin:** GPIO53, ADC2_CH4, hệ số chia 0.595. `adc_test.ino:11-12` ánh xạ 2200–2450 mV thành 0–100%.
 
