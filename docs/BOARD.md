@@ -357,6 +357,16 @@ Các chân RMII **không** đưa ra JP1. Thông tin ngược lại trước đâ
 | ESP_3V3 | PHY, cảm ứng, RTC, camera |
 
 - **Suy luận:** khi chỉ chạy bằng pin thì USB5V_IN không có điện, nên RS485 cũng mất nguồn.
+
+**Cấp nguồn 5 V từ ngoài** (đọc SCH khối INPUT, Battery, Expand IO, MAX485, Full/High Speed USB; 2026-11-29)
+- **Không cấp vào JP1-2/4.** Hai chân này là VOUT-BAT, tức chân VOUT (pin 8) của IP5306, là đầu ra, không phải đầu vào. Cấp 5 V vào đó thì USB5V_IN vẫn 0 V, nên:
+  - VBUS của cổng USB3 HS (hub và cáp PL2303 của app rotary) mất nguồn;
+  - MAX485 và U7 mất nguồn;
+  - nguồn bị cấp ngược vào chân VOUT của IP5306, chế độ datasheet không mô tả (chưa xác minh);
+  - đường này không có TVS, cũng không có bảo vệ ngược cực.
+- **Nên cấp vào CN2** (MX1.25 4P): chân 1 VIN, chân 4 GND. Từ đó đi qua Q2 AO3401 và TVS D2 SMBJ6.0CA vào USB5V_IN. Gate của Q2 nối GND, nên Q2 chặn khi cắm ngược cực nhưng không ngăn dòng chảy từ USB5V_IN ra VIN.
+- J4-1 và J5-1 cũng là USB5V_IN, nhưng nối thẳng, không qua Q2.
+- VBUS của cả hai cổng Type-C nối thẳng USB5V_IN, không có diode. Khi cấp 5 V ngoài mà vẫn cắm PC vào cổng USB2, hai nguồn 5 V bị nối song song và có thể cấp ngược vào cổng USB của PC. Nên chỉ dùng một nguồn tại một thời điểm, hoặc dùng cáp USB đã cắt dây VBUS.
 - **Đo pin:** GPIO53, ADC2_CH4, hệ số chia 0.595. `adc_test.ino:11-12` ánh xạ 2200–2450 mV thành 0–100%.
 
 ### 3.11 Nút bấm và LED
