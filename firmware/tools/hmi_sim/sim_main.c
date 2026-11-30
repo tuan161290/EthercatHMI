@@ -140,6 +140,8 @@ static bool open_dialog(const char *name)
                     "Delete", true, NULL, NULL);
     } else if (strcmp(name, "master") == 0 && hmi_machine() && hmi_machine()->master_text) {
         hmi_confirm("Measure the master?", hmi_machine()->master_text, "Measure master", false, NULL, NULL);
+    } else if (strcmp(name, "org") == 0 && hmi_machine() && hmi_machine()->org_text) {
+        hmi_confirm("Return to origin?", hmi_machine()->org_text, "ORG", false, NULL, NULL);
     } else {
         return false;
     }

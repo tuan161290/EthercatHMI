@@ -23,6 +23,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ecat_axis.h"
+#include "ecat_busview.h"
+#include "ecat_sdo_service.h"
+#include "esp_heap_caps.h"
 #include "field.h"
 #include "hmi.h"
 #include "machine_alarm.h"
@@ -61,7 +64,10 @@ static const machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
 typedef enum {
     ST_IDLE,          /* NOT_READY or READY */
     ST_ENABLE,
-    ST_HOME,
+    ST_HOME,          /* homing with the home sensor */
+    ST_TO_REF,        /* to the work position, then ST_PRESET */
+    ST_PRESET_WAIT,   /* until the actual position equals the target (the stepper settles a step late) */
+    ST_PRESET,        /* homing method 35: the work position becomes 0 */
     ST_MOVE,
     ST_SETTLE,
     ST_READ,
@@ -74,6 +80,9 @@ static const char *const s_step_text[] = {
     [ST_IDLE] = "Idle",
     [ST_ENABLE] = "Servo on",
     [ST_HOME] = "Homing",
+    [ST_TO_REF] = "Homing: to work position",
+    [ST_PRESET_WAIT] = "Setting position 0",
+    [ST_PRESET] = "Setting position 0",
     [ST_MOVE] = "Moving to check position",
     [ST_SETTLE] = "Settling",
     [ST_READ] = "Reading height",
@@ -109,6 +118,7 @@ static int64_t s_t_step;        /* when s_step was entered, us */
 static int s_point;             /* 0..3 */
 static int32_t s_target;        /* drive units of the move in progress */
 static bool s_seen_moving;
+static uint32_t s_enable_ms;    /* ST_ENABLE: next servo-on try, ms in the step */
 static int s_axis = -1;         /* index into s_axes.axis[] */
 static int64_t s_cycle_t0;
 static uint32_t s_unsaved;      /* cycles since the counters were saved */
@@ -384,6 +394,7 @@ static uint16_t inputs(const seq_cfg_t *c)
 
 /* @return NULL when a cycle may start, else why not */
 static const char s_no_master[] = "No master: measure the master part";
+static bool work_moved(void);
 
 static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
 {
@@ -415,8 +426,8 @@ static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     if (s_pts.n_axes != 1 || s_pts.n_points < SEQ_POINTS) {
         return "Teach P01-P04 first";
     }
-    if ((c->flags & SEQ_F_HOME) && !a->homed && !a->home_method_valid) {
-        return "Homing method not set in the drive";
+    if (work_moved()) {
+        return "Work position P05 changed: press ORG";
     }
     if (master_on() && !master_valid()) {
         return s_no_master; /* the only reason a master cycle may still start */
@@ -442,9 +453,6 @@ static const char *org_not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     }
     if (!a->available) {
         return "Axis not available";
-    }
-    if ((c->flags & SEQ_F_HOME) && !a->home_method_valid) {
-        return "Homing method not set in the drive";
     }
     return NULL;
 }
@@ -499,6 +507,7 @@ static bool two_hand(uint16_t in)
 /* Steps                                                                                       */
 /* ------------------------------------------------------------------------------------------ */
 
+static void rotary_setup(void);
 
 static void start_cycle(bool master)
 {
@@ -521,7 +530,9 @@ static void start_cycle(bool master)
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
     }
+    rotary_setup();
     ESP_LOGI(TAG, "%s start", master ? "master cycle" : "cycle");
+    s_enable_ms = 0;
     go(ST_ENABLE);
 }
 
@@ -540,7 +551,9 @@ static void start_org(void)
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET);
     }
+    rotary_setup();
     ESP_LOGI(TAG, "ORG start");
+    s_enable_ms = 0;
     go(ST_ENABLE);
 }
 
@@ -551,11 +564,271 @@ static void org_done(void)
     go(ST_IDLE);
 }
 
-/* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. A plain
- * absolute move to the taught position (user, 2026-11-30: no more turning one way round the jig). */
+/* ------------------------------------------------------------------------------------------ */
+/* Rotary jig: one direction only, the work position is position 0                             */
+/* ------------------------------------------------------------------------------------------ */
+
+/*
+ * The jig is round, so every move goes the cycle's way round (user, 2026-11-30): from P04 to the
+ * work position it turns on into the next turn instead of back. That needs the units of one jig turn,
+ * known when the axis' Unit is deg with a Distance/Rev (Settings > Servo); otherwise moves stay
+ * plain absolute ones.
+ *
+ * Position 0 is the work position P05 (user, 2026-11-30), so the position does not grow by a turn
+ * per cycle and the teach points stay within one turn:
+ *   - Reference (first cycle after start-up and every ORG, with home on): homing with the home
+ *     sensor (method stored here, written to 0x6098 first), a move to the work position (`off`
+ *     units from the sensor's origin), then homing method 35, which makes the actual position 0.
+ *     The CL3B-EC ignores the home offset 0x607C, so 0 is the only position method 35 can set
+ *     (docs/ROTARY_CYCLE_IO.md, tested 2026-11-30).
+ *   - Only there: not at the end of every cycle. The CL3B-EC is a closed-loop stepper whose
+ *     position flickers by one encoder step (9 units) at a standstill (seen 2026-11-30), so every
+ *     preset may shift the origin by a step, and over thousands of cycles that would add up. The
+ *     position grows by one turn per cycle instead; past REHOME_TURNS the next cycle references
+ *     again from the sensor (about 3 s once per 1000 cycles). Without home (bench) it grows until
+ *     R08, near the end of the drive's 32-bit range (about 59000 turns).
+ *   - P05 taught anywhere but 0 (Teaching, `seq work`) means a new work position: no cycle until
+ *     ORG, which presets 0 there and moves P01-P05 by the same amount, so the check positions keep
+ *     their place on the jig. A P05 stored by older firmware is taken over the same way.
+ */
+#define WRK_KEY       "rot_wrk"
+#define WRK_VERSION   1
+#define PRESET_METHOD 35 /* CiA402: actual position becomes the home position, no motion */
+#define REHOME_TURNS  1000
+
+typedef struct {
+    uint16_t version;
+    int8_t method;  /* homing method of the home sensor, 0 = the drive's (0x6098 read at start-up) */
+    uint8_t reserved;
+    int32_t off;    /* drive units from the sensor's origin to the work position */
+} work_ref_t;
+
+static work_ref_t s_wrk;     /* under s_lock */
+static int64_t s_turn;       /* drive units per jig turn, 0 = plain absolute moves */
+static int s_fwd = 1;        /* +1 / -1: the way P01 -> P02 goes round */
+static bool s_ref;           /* referenced (sensor, work position, preset) since the bus came up */
+static bool s_m35;           /* 0x6098 may still hold method 35: write the sensor's method back */
+static int32_t s_shift;      /* P05 of a new work position: P01-P05 move by -s_shift after the preset */
+static enum { AFTER_REF, AFTER_ORG, AFTER_END } s_after;
+
+/* One jig turn in drive units, or 0 when unknown (Unit not deg, or not a whole number of units). */
+static int64_t jig_turn(const ecat_axis_status_t *a)
+{
+    if (a == NULL) {
+        return 0;
+    }
+    machine_axis_cfg_t cfg;
+    machine_axis_get(a->name, &cfg);
+    if (cfg.unit != MACHINE_UNIT_DEG || cfg.dist_per_rev <= 0.0f) {
+        return 0;
+    }
+    /* Every target is a teach point plus whole turns, never the last target plus a step, so
+     * nothing adds up from cycle to cycle, as long as one turn is a whole number of drive units
+     * (upr = Pulse/Rev; 360 deg per motor turn: exactly upr). A gear ratio that gives a fraction
+     * would drift a little every turn: then the moves stay plain absolute ones. */
+    const uint32_t u = a->units_per_rev ? a->units_per_rev : DEFAULT_UPR;
+    const double exact = (double)u * 360.0 / cfg.dist_per_rev;
+    const int64_t whole = (int64_t)(exact + 0.5);
+    if (whole > 0 && (exact - (double)whole) < 1e-6 && ((double)whole - exact) < 1e-6) {
+        return whole;
+    }
+    return 0;
+}
+
+static int64_t mod_turn(int64_t v)
+{
+    const int64_t r = v % s_turn;
+    return r < 0 ? r + s_turn : r;
+}
+
+/* At the start of a cycle or ORG: the jig turn and the direction from the teach points. */
+static void rotary_setup(void)
+{
+    s_turn = jig_turn(axis());
+    s_fwd = 1;
+    if (s_turn > 0 && s_pts.n_points >= 2) {
+        int64_t d = mod_turn((int64_t)s_pts.pt[1].pos[0] - s_pts.pt[0].pos[0]);
+        s_fwd = d > s_turn / 2 ? -1 : 1; /* the shorter way from P01 to P02 is the cycle's way */
+    }
+}
+
+/* Drive target for teach point position `pos`: the nearest equivalent the cycle's way round. */
+static bool target_of(int32_t pos, int32_t *out)
+{
+    const int64_t cur = axis()->position;
+    if (s_turn <= 0) {
+        *out = pos;
+        return true;
+    }
+    int64_t d = s_fwd > 0 ? mod_turn((int64_t)pos - cur) : -mod_turn(cur - (int64_t)pos);
+    const int64_t band = s_turn / 360; /* 1 degree: a point just behind is not a whole turn away */
+    if (s_fwd > 0 && d > s_turn - band) {
+        d -= s_turn;
+    } else if (s_fwd < 0 && d < -(s_turn - band)) {
+        d += s_turn;
+    }
+    const int64_t t = cur + d;
+    if (t > INT32_MAX - 2 * s_turn || t < INT32_MIN + 2 * s_turn) {
+        return false;
+    }
+    *out = (int32_t)t;
+    return true;
+}
+
+/* The work position P05 is taught (else P01 is the work position and nothing is preset). */
+static bool p05_taught(void)
+{
+    return s_pts.n_axes == 1 && s_pts.n_points > SEQ_WORK;
+}
+
+/* P05 is not 0: a new work position (or one from older firmware) waits for ORG. */
+static bool work_moved(void)
+{
+    return p05_taught() && s_pts.pt[SEQ_WORK].pos[0] != 0;
+}
+
+static int8_t sensor_method(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int8_t m = s_wrk.method;
+    xSemaphoreGive(s_lock);
+    const ecat_axis_status_t *a = axis();
+    if (m == 0 && a && a->home_method_valid && a->home_method != PRESET_METHOD) {
+        m = a->home_method;
+    }
+    return m ? m : 19; /* 19: the CL3B-EC's setting on the machine (0x6098 read 2026-11-30) */
+}
+
+static void work_ref_save(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    work_ref_t w = s_wrk;
+    xSemaphoreGive(s_lock);
+    w.version = WRK_VERSION;
+    (void)machine_store_save(WRK_KEY, &w, sizeof w);
+}
+
+/* Write 0x6098 (homing method) through the SDO worker and read it back. Blocks up to 1.5 s; only
+ * called with the axis at a standstill. Writes the drive's RAM, never its EEPROM. */
+static bool write_home_method(int8_t method)
+{
+    const ecat_axis_status_t *a = axis();
+    if (a == NULL) {
+        return false;
+    }
+    ecat_busview_t *bv = heap_caps_malloc(sizeof *bv, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (bv == NULL) {
+        return false;
+    }
+    ecat_busview_read(bv);
+    ecat_sdo_job_t job = { 0 };
+    for (int i = 0; i < bv->bus.n_slaves; i++) {
+        if (bv->bus.slave[i].position == a->slave) {
+            job.slave = a->slave;
+            job.vendor = bv->bus.slave[i].vendor;
+            job.product = bv->bus.slave[i].product;
+        }
+    }
+    heap_caps_free(bv);
+    if (job.slave == 0) {
+        return false;
+    }
+    job.n = 2;
+    job.item[0] = (ecat_sdo_item_t){ .index = 0x6098, .sub = 0, .size = 1, .write = true, .value = method };
+    job.item[1] = (ecat_sdo_item_t){ .index = 0x6098, .sub = 0, .size = 1, .is_signed = true };
+    uint32_t ticket = 0;
+    bool queued = false;
+    for (int t = 0; t < 1500; t += 10) {
+        if (!queued) {
+            queued = ecat_sdo_submit(&job, &ticket); /* Settings > Servo may hold the worker */
+        } else {
+            const ecat_sdo_state_t st = ecat_sdo_poll(ticket, &job);
+            if (st == ECAT_SDO_DONE) {
+                const bool ok = job.item[0].ok && job.item[1].ok && job.item[1].value == method;
+                if (!ok) {
+                    ESP_LOGW(TAG, "0x6098 = %d not taken (abort 0x%08lx, read %ld)", method,
+                             (unsigned long)job.item[0].abort, (long)job.item[1].value);
+                }
+                return ok;
+            }
+            if (st != ECAT_SDO_BUSY) {
+                return false;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return false;
+}
+
+/* Move P01-P05 by -s_shift (into the frame of the new work position) and store the work position
+ * relative to the home sensor. */
+static void apply_shift(void)
+{
+    const int32_t sh = s_shift;
+    s_shift = 0;
+    if (sh == 0) {
+        return;
+    }
+    for (int i = 0; i < s_pts.n_points; i++) {
+        int64_t p = (int64_t)s_pts.pt[i].pos[0] - sh;
+        s_pts.pt[i].pos[0] = (int32_t)(s_turn > 0 ? mod_turn(p) : p);
+    }
+    s_pts.pt[SEQ_WORK].pos[0] = 0;
+    (void)machine_points_save(&s_pts);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_wrk.off += sh;
+    if (s_turn > 0) {
+        s_wrk.off = (int32_t)mod_turn(s_wrk.off);
+    }
+    const int32_t off = s_wrk.off;
+    xSemaphoreGive(s_lock);
+    work_ref_save();
+    ESP_LOGI(TAG, "new work position: P01-P05 moved by %ld units; %ld units from the home sensor", (long)-sh,
+             (long)off);
+}
+
+/* Homing method 35 at the actual position: it becomes 0. Then `after`. First the axis must stand
+ * exactly on the target: the CL3B-EC reports the move done while its position may still be one step
+ * (9 units) short, and reaches it a moment later (seen on the machine 2026-11-30). */
+static int s_exact; /* cycles in a row at the target exactly */
+#define PRESET_WAIT_MS 1000
+
+static void start_preset(int after)
+{
+    s_after = after;
+    s_exact = 0;
+    go(ST_PRESET_WAIT);
+}
+
+static void do_preset(void)
+{
+    s_m35 = true;
+    if (!write_home_method(PRESET_METHOD)) {
+        fail("R04", "Homing failed", "Homing method 35 not accepted (0x6098)", false);
+        return;
+    }
+    axis_simple(ECAT_AXIS_HOME);
+    go(ST_PRESET);
+}
+
+/* Write the sensor's homing method back after a preset (or a preset cut short). */
+static void restore_method(void)
+{
+    if (s_m35) {
+        s_m35 = false; /* one try: harmless if it fails, every sensor homing writes its method first */
+        if (!write_home_method(sensor_method())) {
+            ESP_LOGW(TAG, "homing method not written back; the next homing writes it first");
+        }
+    }
+}
+
+/* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. */
 static void move_to(int pt, step_t next)
 {
-    s_target = s_pts.pt[pt].pos[0];
+    if (!target_of(s_pts.pt[pt].pos[0], &s_target)) {
+        fail("R08", "Position range", "The axis position is near the end of its range: press ORG (homing on)", false);
+        return;
+    }
     s_seen_moving = false;
     if (axis_cmd(ECAT_AXIS_MOVE_ABS, s_target, s_pts.pt[pt].speed_pct)) {
         go(next);
@@ -683,10 +956,11 @@ static int work_point(void)
     return s_pts.n_points > SEQ_WORK ? SEQ_WORK : 0;
 }
 
-/* After servo on and homing: a cycle goes to its first check position, ORG to the work position
+/* Referenced (or no homing): a cycle goes to its first check position, ORG to the work position
  * (or ends there when no point is taught). */
-static void after_home(void)
+static void after_ref(void)
 {
+    s_ref = true;
     if (!s_org) {
         move_to(0, ST_MOVE);
     } else if (s_pts.n_axes == 1 && s_pts.n_points >= 1) {
@@ -694,6 +968,59 @@ static void after_home(void)
     } else {
         org_done();
     }
+}
+
+/* Homed on the sensor: on to the work position, `off` from the sensor's origin (plus a new P05),
+ * and preset 0 there. Without P05 (work position P01) the sensor's origin stays 0. */
+static void after_sensor(void)
+{
+    if (!p05_taught()) {
+        after_ref();
+        return;
+    }
+    s_shift = s_pts.pt[SEQ_WORK].pos[0];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int64_t t = (int64_t)s_wrk.off + s_shift;
+    xSemaphoreGive(s_lock);
+    if (s_turn > 0) {
+        t = mod_turn(t);
+        t = t > s_turn / 2 ? t - s_turn : t; /* the nearest way from the sensor */
+    }
+    s_target = (int32_t)t;
+    s_seen_moving = false;
+    if (axis_cmd(ECAT_AXIS_MOVE_ABS, s_target, s_pts.pt[SEQ_WORK].speed_pct)) {
+        go(ST_TO_REF);
+    } else {
+        fail("R02", "Axis command refused", "Command queue full", false);
+    }
+}
+
+/* Position 0 set by method 35. */
+static void after_preset(void)
+{
+    apply_shift();
+    if (s_after == AFTER_REF) {
+        after_ref();
+    } else if (s_after == AFTER_ORG) {
+        org_done();
+    } else {
+        go(ST_IDLE);
+    }
+}
+
+/* At the work position at the end of a cycle or ORG. */
+static void end_return(int after)
+{
+    s_after = after;
+    after_preset(); /* no preset here (see "Rotary jig" above) */
+}
+
+/* Many turns since the reference: the next cycle references again (with home on). */
+static bool far_from_home(void)
+{
+    const ecat_axis_status_t *a = axis();
+    const int64_t p = a ? a->position : 0;
+    return s_turn > 0 && (p < 0 ? -p : p) > REHOME_TURNS * s_turn;
 }
 
 static void step(uint16_t in, bool plc_ok)
@@ -738,6 +1065,11 @@ static void step(uint16_t in, bool plc_ok)
         }
     }
 
+    if (s_step != ST_IDLE) {
+        /* A start, master or ORG request counts only while idle: one sent during an alarm must not
+         * start the machine right after Reset. */
+        s_req_start = s_req_master = s_req_org = false;
+    }
     switch (s_step) {
     case ST_IDLE: {
         bool start = two_hand(in) && !(c->flags & SEQ_F_NO_PLC);
@@ -777,31 +1109,90 @@ static void step(uint16_t in, bool plc_ok)
     }
     case ST_ENABLE:
         if (a->enabled) {
-            if ((c->flags & SEQ_F_HOME) && (s_org || !a->homed)) {
+            if ((c->flags & SEQ_F_HOME) && (s_org || !s_ref || far_from_home())) {
+                /* Always write the sensor's method first: a preset cut short may have left 35. */
+                if (!write_home_method(sensor_method())) {
+                    fail("R04", "Homing failed", "Homing method not accepted (0x6098)", false);
+                    break;
+                }
+                s_m35 = false;
+                s_ref = false; /* until the preset at the work position (a stop in between: again) */
                 axis_simple(ECAT_AXIS_HOME);
                 go(ST_HOME);
+            } else if (s_org && work_moved()) {
+                /* No sensor homing (home off): preset 0 at the new P05 where it is now */
+                s_shift = s_pts.pt[SEQ_WORK].pos[0];
+                s_target = s_shift;
+                if (s_turn > 0) { /* the nearest way to it */
+                    int64_t d = mod_turn((int64_t)s_shift - a->position);
+                    s_target = (int32_t)(a->position + (d > s_turn / 2 ? d - s_turn : d));
+                }
+                s_seen_moving = false;
+                if (axis_cmd(ECAT_AXIS_MOVE_ABS, s_target, s_pts.pt[SEQ_WORK].speed_pct)) {
+                    go(ST_TO_REF);
+                } else {
+                    fail("R02", "Axis command refused", "Command queue full", false);
+                }
             } else {
-                after_home();
+                after_ref();
             }
-        } else if (ms_in_step() == 0 || a->job == ECAT_JOB_IDLE) {
-            if (ms_in_step() < SEQ_PERIOD_MS * 2) {
-                axis_simple(ECAT_AXIS_ENABLE);
-            } else if (a->error != ECAT_AXERR_NONE) {
-                fail("R02", "Servo on failed", ecat_axis_error_text(a->error), false);
-            }
+        } else if (a->job == ECAT_JOB_IDLE && ms_in_step() >= s_enable_ms) {
+            /* Until it is on, every 300 ms: a fault reset first (the CL3B-EC reports 0x821B after
+             * power-on, and its reset takes longer than one try used to wait), else servo on. */
+            axis_simple(a->cia_state == ECAT_CIA_FAULT ? ECAT_AXIS_RESET : ECAT_AXIS_ENABLE);
+            s_enable_ms = ms_in_step() + 300;
         }
         if (s_step == ST_ENABLE && ms_in_step() > ENABLE_TIMEOUT_MS && !a->enabled) {
-            fail("R02", "Servo on failed", "Not in Operation enabled within 3 s", false);
+            fail("R02", "Servo on failed",
+                 a->error != ECAT_AXERR_NONE ? ecat_axis_error_text(a->error) : "Not in Operation enabled within 3 s",
+                 false);
         }
         break;
     case ST_HOME:
         if (ms_in_step() >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
             fail("R04", "Homing failed", ecat_axis_error_text(a->error), false);
         } else if (ms_in_step() >= MOVE_MIN_MS && a->homed && a->job == ECAT_JOB_IDLE) {
-            after_home();
+            after_sensor();
         } else if (ms_in_step() > machine_timer_ms(T_HOME)) {
             axis_simple(ECAT_AXIS_STOP);
             fail("R04", "Homing failed", "Not homed within T07", false);
+        }
+        break;
+    case ST_TO_REF:
+        if (move_state() == 1) {
+            start_preset(AFTER_REF);
+        }
+        break;
+    case ST_PRESET_WAIT:
+        s_exact = a->position == s_target ? s_exact + 1 : 0;
+        if (s_exact >= 3) {
+            do_preset();
+        } else if (ms_in_step() > PRESET_WAIT_MS) {
+            /* Not still on the target (flicker): preset anyway, off by a step at most (move_state
+             * checked the position); the sensor's repeatability is of that order too. */
+            ESP_LOGW(TAG, "standing %ld units from the work position at the preset", (long)(a->position - s_target));
+            do_preset();
+        }
+        break;
+    case ST_PRESET:
+        if (ms_in_step() >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
+            fail("R04", "Homing failed", ecat_axis_error_text(a->error), false);
+        } else if (ms_in_step() >= MOVE_MIN_MS && a->homed && a->job == ECAT_JOB_IDLE) {
+            restore_method();
+            const int32_t p0 = a->position;
+            if ((uint32_t)(p0 < 0 ? -p0 : p0) > upr() / 360u) { /* a step or two of flicker is normal */
+                char t[64];
+                snprintf(t, sizeof t, "Position %ld, not 0, after homing method 35", (long)p0);
+                fail("R04", "Homing failed", t, false);
+                break;
+            }
+            if (p0 != 0) {
+                ESP_LOGI(TAG, "position %ld right after method 35 (encoder flicker)", (long)p0);
+            }
+            after_preset();
+        } else if (ms_in_step() > machine_timer_ms(T_HOME)) {
+            axis_simple(ECAT_AXIS_STOP);
+            fail("R04", "Homing failed", "Method 35 not done within T07", false);
         }
         break;
     case ST_MOVE:
@@ -849,13 +1240,14 @@ static void step(uint16_t in, bool plc_ok)
     case ST_RETURN:
         if (move_state() == 1) {
             if (s_org) {
-                org_done();
-            } else if (s_master_run) {
-                store_master();
-                go(ST_IDLE);
+                end_return(AFTER_ORG);
             } else {
-                evaluate();
-                go(ST_IDLE);
+                if (s_master_run) {
+                    store_master();
+                } else {
+                    evaluate();
+                }
+                end_return(AFTER_END);
             }
         }
         break;
@@ -936,6 +1328,13 @@ static void seq_task(void *arg)
             machine_points_load(names, 1, &s_pts);
             pts_loaded = now_us();
         }
+        const ecat_axis_status_t *ax = axis();
+        if (ax == NULL || !ax->homed) {
+            s_ref = false; /* the bus came up again (or the drive lost its homing): reference again */
+        }
+        if (s_m35 && (s_step == ST_IDLE || s_step == ST_ALARM) && ax && ax->available && !ax->busy) {
+            restore_method(); /* a preset cut short by a stop or an alarm */
+        }
         const bool plc_ok = plc_alive(&c);
         const uint16_t in = inputs(&c);
         step(in, plc_ok);
@@ -977,7 +1376,7 @@ static void seq_task(void *arg)
             static const uint8_t in_point[] = { [ST_MOVE] = 0, [ST_SETTLE] = 10, [ST_READ] = 16 };
             uint8_t p = 0;
             if (s_org) {
-                p = s_step == ST_ENABLE ? 5 : s_step == ST_HOME ? 30 : 70;
+                p = s_step == ST_ENABLE ? 5 : s_step == ST_HOME ? 30 : s_step == ST_TO_REF ? 60 : s_step == ST_RETURN ? 90 : 80;
             } else if (s_step == ST_RETURN) {
                 p = 96;
             } else if (s_step >= ST_MOVE && s_step <= ST_READ) {
@@ -1069,6 +1468,18 @@ static void print_cfg(const seq_cfg_t *c)
     }
     printf("home %s, hold buttons %s, PLC %s\n", c->flags & SEQ_F_HOME ? "on" : "off",
            c->flags & SEQ_F_HOLD ? "on" : "off", c->flags & SEQ_F_NO_PLC ? "off (bench test)" : "on");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const work_ref_t w = s_wrk;
+    xSemaphoreGive(s_lock);
+    const int64_t turn = jig_turn(axis());
+    printf("home sensor method %d%s, work position (0) %ld units from the sensor's origin%s\n", sensor_method(),
+           w.method ? "" : " (the drive's)", (long)w.off, s_ref ? ", referenced" : ", not referenced yet");
+    if (turn > 0) {
+        printf("one jig turn = %lld units: moves go one way round; past %d turns the next cycle homes again\n",
+               (long long)turn, REHOME_TURNS);
+    } else {
+        printf("jig turn unknown (Settings > Servo: Unit deg and Distance/Rev): plain absolute moves\n");
+    }
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         printf("  T%02d %-24s %6lu ms\n", i + 1, s_timer_defs[i].name, (unsigned long)machine_timer_ms(i));
     }
@@ -1111,6 +1522,18 @@ static int cmd_cfg(int argc, char **argv)
     if (strcmp(k, "gauge") == 0 && v[0] && atoi(v) >= 0 && atoi(v) <= 14) {
         c.gauge_id = (uint8_t)atoi(v);
         goto save;
+    }
+    if (strcmp(k, "homemethod") == 0 && v[0]) {
+        const int m = atoi(v);
+        if (m < -128 || m > 127 || m == PRESET_METHOD) {
+            goto usage;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_wrk.method = (int8_t)m;
+        xSemaphoreGive(s_lock);
+        work_ref_save();
+        print_cfg(&c);
+        return 0;
     }
     if (strcmp(k, "axis") == 0 && v[0]) {
         strlcpy(c.axis, v, sizeof c.axis);
@@ -1167,7 +1590,7 @@ static int cmd_cfg(int argc, char **argv)
 usage:
     printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
            "seq cfg master <tol mm> | <tol P01> <P02> <P03> <P04> | off | master set <M1> <M2> <M3> <M4> (mm) | master clear\n"
-           "seq cfg home|hold|plc on|off\n");
+           "seq cfg home|hold|plc on|off | homemethod <n> (home sensor, 0 = the drive's)\n");
     return 1;
 save:
     if (seq_cfg_set(&c) != ESP_OK) {
@@ -1231,7 +1654,7 @@ static int cmd_work(int argc, char **argv)
     if (machine_points_save(&p) != ESP_OK) {
         printf("saved in RAM; the machine store will write it later\n");
     }
-    printf("P05 WORK / LOAD = %ld units\n", (long)pos);
+    printf("P05 WORK / LOAD = %ld units%s\n", (long)pos, pos ? ": press ORG to make it position 0" : "");
     return 0;
 }
 
@@ -1297,7 +1720,7 @@ static int cmd_seq(int argc, char **argv)
                "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
                "seq org              return to origin (as ORG on the Main page)\n"
                "seq master           measure the master part (as Master on the Main page)\n"
-               "seq work [here|<u>]  show or teach the work position P05 (here = the axis position)\n"
+               "seq work [here|<u>]  show or teach the work position P05 (here = the axis position; then ORG)\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
@@ -1483,6 +1906,13 @@ void seq_start(void)
     } else {
         memset(&s_master, 0, sizeof s_master); /* no master, check off: cycles as before */
         s_master.version = MST_VERSION;
+    }
+    work_ref_t w;
+    if (machine_store_load(WRK_KEY, &w, sizeof w) == ESP_OK && w.version == WRK_VERSION) {
+        s_wrk = w;
+    } else {
+        memset(&s_wrk, 0, sizeof s_wrk); /* older firmware: P05 (if not 0) was taught from the sensor's origin */
+        s_wrk.version = WRK_VERSION;
     }
     counters_t n;
     if (machine_store_load(CNT_KEY, &n, sizeof n) == ESP_OK && n.version == 1) {

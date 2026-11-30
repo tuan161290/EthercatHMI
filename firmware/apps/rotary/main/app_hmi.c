@@ -436,8 +436,9 @@ static const hmi_machine_t s_machine = {
     .command = command_cb,
     .screen_start = true, /* START on Main as well as the two buttons on the machine (user, 2026-11-30) */
     .start_hint = "Start: press both start buttons on the machine",
-    .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
-                "P05 (work position; P01 if P05 is not taught). Nothing is measured.",
+    .org_text = "AX1 switches on, homes on the home sensor (if homing is on), turns to the work "
+                "position P05 and makes it position 0. A newly taught P05 takes P01-P04 along, so the "
+                "check positions stay where they are on the jig. Nothing is measured.",
     .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
                    "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
                    "when a height differs from its master by more than that point's master "
@@ -448,6 +449,7 @@ static const hmi_machine_t s_machine = {
     .teach_title = "AX1 \xC2\xB7 checks + work",
     .n_points = SEQ_WORK + 1,
     .point_names = s_point_names,
+    .teach_endless = true,
     .n_params = sizeof(s_params) / sizeof(s_params[0]),
     .params = s_params,
     .params_title = "Measuring",
