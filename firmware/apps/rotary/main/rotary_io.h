@@ -18,16 +18,11 @@
 #define RIO_R_OUT_ECHO    2  /*!< The output word as the PLC drives it */
 #define RIO_R_COUNT       3
 
-/* Input bits (PLC input n). NC contacts read 1 when healthy, so a broken wire reads as "stop". */
-#define RIO_IN_START1     (1u << 0)  /*!< Start button 1 (left), NO */
-#define RIO_IN_START2     (1u << 1)  /*!< Start button 2 (right), NO */
-#define RIO_IN_STOP_OK    (1u << 2)  /*!< Stop button, NC: 1 = not pressed */
-#define RIO_IN_RESET      (1u << 3)  /*!< Reset button, NO */
-#define RIO_IN_ESTOP_OK   (1u << 4)  /*!< E-stop safety relay feedback, NC: 1 = E-stop released */
-#define RIO_IN_PART       (1u << 5)  /*!< Part present sensor: 1 = part on the fixture (option) */
-#define RIO_IN_DOOR_OK    (1u << 6)  /*!< Guard / light curtain, NC: 1 = closed (option) */
-#define RIO_IN_PROBE_UP   (1u << 7)  /*!< Probe cylinder up sensor (option) */
-#define RIO_IN_PROBE_DOWN (1u << 8)  /*!< Probe cylinder down sensor (option) */
+/* Input bits (PLC input n), the machine's IO list (user, 2026-11-30). There is no Stop or Reset
+ * button: Stop and Reset are on the HMI's Main page. */
+#define RIO_IN_ESTOP_OK   (1u << 0)  /*!< P0000 EMG. Assumed NC: 1 = released, so a broken wire reads as E-stop */
+#define RIO_IN_START1     (1u << 1)  /*!< P0001 Start button 1, NO */
+#define RIO_IN_START2     (1u << 2)  /*!< P0002 Start button 2, NO */
 
 /* ---- Board -> PLC ----
  * The output word goes out as 16 single coils (field.c, plc_coils()). The optional register block
@@ -40,17 +35,12 @@
 #define RIO_W_CYCLES      4  /*!< Cycle counter, low 16 bits */
 #define RIO_W_COUNT       5
 
-/* Output bits (PLC output n). */
-#define RIO_OUT_GREEN     (1u << 0)  /*!< Tower lamp green: cycle running */
-#define RIO_OUT_YELLOW    (1u << 1)  /*!< Tower lamp yellow: ready (steady) / not ready (blinking) */
-#define RIO_OUT_RED       (1u << 2)  /*!< Tower lamp red: alarm */
-#define RIO_OUT_BUZZER    (1u << 3)  /*!< NG and alarms */
-#define RIO_OUT_OK_LAMP   (1u << 4)  /*!< Result lamp OK */
-#define RIO_OUT_NG_LAMP   (1u << 5)  /*!< Result lamp NG */
-#define RIO_OUT_START_LED (1u << 6)  /*!< Lamps of the two start buttons: start allowed */
-#define RIO_OUT_PROBE_DN  (1u << 7)  /*!< Probe cylinder valve: 1 = down (option) */
-#define RIO_OUT_RES_OK    (1u << 8)  /*!< Result OK to the next machine / operator (held until next start) */
-#define RIO_OUT_RES_NG    (1u << 9)  /*!< Result NG */
+/* Output bits (PLC output n = coil n), the machine's IO list (user, 2026-11-30). */
+#define RIO_OUT_OK_LAMP   (1u << 0)  /*!< P0020 LED OK: last cycle OK, until the next start */
+#define RIO_OUT_NG_LAMP   (1u << 1)  /*!< P0021 LED NG: last cycle NG, until the next start */
+#define RIO_OUT_BUSY      (1u << 2)  /*!< P0022 LED BUSY: steady while a cycle runs, blinking on an alarm */
+#define RIO_OUT_START_LED (1u << 8)  /*!< P0028 LED of the start buttons: a start is possible */
+#define RIO_OUT_BUZZER    (1u << 9)  /*!< P0029 Buzzer: NG (T04), alarm (beeping, T05) */
 
 typedef enum {
     RIO_RESULT_NONE = 0,

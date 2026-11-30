@@ -18,20 +18,20 @@ static const char *const s_point_names[SEQ_POINTS] = {
 
 /* docs/ROTARY_CYCLE_IO.md section 3 */
 static const hmi_io_ch_t s_in[16] = {
-    {"P0000", "Start button 1"},    {"P0001", "Start button 2"},    {"P0002", "Stop (NC)"},
-    {"P0003", "Reset"},             {"P0004", "E-stop OK (NC)"},    {"P0005", "Part present"},
-    {"P0006", "Guard (NC)"}, {"P0007", "Probe up"},          {"P0008", "Probe down"},
-    {"P0009", "Spare"},             {"P000A", "Spare"},             {"P000B", "Spare"},
-    {"P000C", "Spare"},             {"P000D", "Spare"},             {"P000E", "Spare"},
+    {"P0000", "EMG (NC)"}, {"P0001", "Start button 1"}, {"P0002", "Start button 2"},
+    {"P0003", "Spare"},    {"P0004", "Spare"},          {"P0005", "Spare"},
+    {"P0006", "Spare"},    {"P0007", "Spare"},          {"P0008", "Spare"},
+    {"P0009", "Spare"},    {"P000A", "Spare"},          {"P000B", "Spare"},
+    {"P000C", "Spare"},    {"P000D", "Spare"},          {"P000E", "Spare"},
     {"P000F", "Spare"},
 };
 
 static const hmi_io_ch_t s_out[16] = {
-    {"P0020", "Lamp green"},  {"P0021", "Lamp yellow"}, {"P0022", "Lamp red"},
-    {"P0023", "Buzzer"},            {"P0024", "OK lamp"},           {"P0025", "NG lamp"},
-    {"P0026", "Start lamps"}, {"P0027", "Probe valve"}, {"P0028", "Result OK"},
-    {"P0029", "Result NG"},         {"P002A", "Spare"},             {"P002B", "Spare"},
-    {"P002C", "Spare"},             {"P002D", "Spare"},             {"P002E", "Spare"},
+    {"P0020", "LED OK"}, {"P0021", "LED NG"}, {"P0022", "LED busy"},
+    {"P0023", "Spare"},  {"P0024", "Spare"},  {"P0025", "Spare"},
+    {"P0026", "Spare"},  {"P0027", "Spare"},  {"P0028", "LED start"},
+    {"P0029", "Buzzer"}, {"P002A", "Spare"},  {"P002B", "Spare"},
+    {"P002C", "Spare"},  {"P002D", "Spare"},  {"P002E", "Spare"},
     {"P002F", "Spare"},
 };
 
@@ -70,7 +70,7 @@ static void status_cb(hmi_mc_status_t *o)
         o->cycle_ms = s.cycle_ms;
         break;
     case SEQ_ST_ALARM:
-        snprintf(o->step, sizeof(o->step), "Remove the cause, then press Reset");
+        snprintf(o->step, sizeof(o->step), "Remove the cause, then press Reset here");
         strlcpy(o->note, s.alarm, sizeof(o->note));
         o->cycle_ms = s.cycle_ms;
         break;

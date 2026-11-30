@@ -124,6 +124,6 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 ## 8. Còn mở
 
 - Chạy chu trình với trục, đầu đo và PLC thật (chưa chạy lần nào).
-- Dung sai thật của chi tiết (mặc định tạm 0,0200 mm); có dùng xi lanh nhấc đầu đo, cảm biến phôi, cửa che hay không.
+- Dung sai thật của chi tiết (mặc định tạm 0,0200 mm). IO đã chốt ngày 2026-11-30 (không có xi lanh, cảm biến phôi, cửa che); còn phải xác nhận EMG là tiếp điểm NC.
 - Trang cài đặt của chu trình (dung sai, số lần đọc, các tùy chọn) trên HMI: hiện chỉ đặt được bằng `seq cfg`.
 - Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

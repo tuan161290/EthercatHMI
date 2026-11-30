@@ -2,13 +2,13 @@
  * Machine sequence of the rotary app (docs/APP_ROTARY.md, "Cycle"):
  *
  *   two-hand start (both start buttons within T01)
- *   -> servo on, homing once if set, probe up (if the probe cylinder is used)
+ *   -> servo on, homing once if set
  *   -> for each check position P01..P04 of the axis' teach points:
- *        move there, probe down, wait T02, average N gauge readings
- *   -> back to P01, probe up
+ *        move there, wait T02, average N gauge readings
+ *   -> back to P01
  *   -> max height - min height <= tolerance: OK, else NG (and optional absolute limits)
  *
- * The PLC (rotary_io.h) is remote IO: buttons, lamps, buzzer, probe valve. Core 0 only.
+ * The PLC (rotary_io.h) is remote IO: E-stop, start buttons, lamps, buzzer. Core 0 only.
  */
 
 #pragma once
@@ -22,9 +22,9 @@
 
 /* seq_cfg_t.flags */
 #define SEQ_F_HOME      (1u << 0) /*!< Home with the drive's method before the first cycle */
-#define SEQ_F_PROBE_CYL (1u << 1) /*!< A cylinder lifts the probe while the part turns */
-#define SEQ_F_PART      (1u << 2) /*!< Start needs the part present sensor */
-#define SEQ_F_DOOR      (1u << 3) /*!< Start and motion need the guard closed */
+/* Bits 1-3 were the probe cylinder, part sensor and guard options, gone with the IO list of
+ * 2026-11-30; seq_start() clears them in a saved setting. */
+#define SEQ_F_OLD_MASK  (0x0Eu)
 #define SEQ_F_HOLD      (1u << 4) /*!< Both start buttons must stay pressed while the axis moves */
 #define SEQ_F_LIMITS    (1u << 5) /*!< Every height must also lie within [lim_lo, lim_hi] */
 #define SEQ_F_NO_PLC    (1u << 6) /*!< Bench test without the PLC: start from the console only */

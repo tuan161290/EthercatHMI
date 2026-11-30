@@ -5,7 +5,7 @@
  * and the axis status (ecat_axis.h), steps the state machine, and sets the PLC outputs.
  *
  * Timers (Settings > Time): T01 two-hand window, T02 settle before reading, T03 move time-out,
- * T04 NG buzzer, T05 probe cylinder time-out, T06 PLC heartbeat time-out, T07 homing time-out,
+ * T04 NG buzzer, T05 alarm buzzer, T06 PLC heartbeat time-out, T07 homing time-out,
  * T08 reading time-out.
  */
 
@@ -40,14 +40,14 @@ static const char *TAG = "seq";
 #define ENABLE_TIMEOUT_MS 3000
 #define MOVE_MIN_MS     60      /* before a move can count as done (the status may still be the old one) */
 
-enum { T_TWOHAND, T_SETTLE, T_MOVE, T_BUZZER, T_CYL, T_PLC_HB, T_HOME, T_READ };
+enum { T_TWOHAND, T_SETTLE, T_MOVE, T_BUZZER, T_ALARM_BUZZ, T_PLC_HB, T_HOME, T_READ };
 
 static const machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
     { "Two-hand window", 100, 2000, 500 },
     { "Settle before reading", 0, 10000, 300 },
     { "Move time-out", 500, 60000, 10000 },
     { "NG buzzer", 0, 10000, 2000 },
-    { "Probe cylinder time-out", 100, 10000, 2000 },
+    { "Alarm buzzer", 0, 60000, 5000 },
     { "PLC heartbeat time-out", 200, 10000, 1000 },
     { "Homing time-out", 1000, 60000, 30000 },
     { "Reading time-out", 200, 10000, 2000 },
@@ -57,15 +57,11 @@ typedef enum {
     ST_IDLE,          /* NOT_READY or READY */
     ST_ENABLE,
     ST_HOME,
-    ST_PROBE_UP_FIRST,
     ST_MOVE,
-    ST_PROBE_DOWN,
     ST_SETTLE,
     ST_READ,
-    ST_PROBE_UP,
     ST_RETURN,
-    ST_PROBE_UP_LAST,
-    ST_STOP,          /* operator stop: decelerate, probe up */
+    ST_STOP,          /* operator stop: decelerate */
     ST_ALARM,
 } step_t;
 
@@ -73,14 +69,10 @@ static const char *const s_step_text[] = {
     [ST_IDLE] = "Idle",
     [ST_ENABLE] = "Servo on",
     [ST_HOME] = "Homing",
-    [ST_PROBE_UP_FIRST] = "Probe up",
     [ST_MOVE] = "Moving to check position",
-    [ST_PROBE_DOWN] = "Probe down",
     [ST_SETTLE] = "Settling",
     [ST_READ] = "Reading height",
-    [ST_PROBE_UP] = "Probe up",
     [ST_RETURN] = "Back to P01",
-    [ST_PROBE_UP_LAST] = "Probe up",
     [ST_STOP] = "Stopping",
     [ST_ALARM] = "Alarm",
 };
@@ -112,8 +104,8 @@ static bool s_seen_moving;
 static int s_axis = -1;         /* index into s_axes.axis[] */
 static int64_t s_cycle_t0;
 static uint32_t s_unsaved;      /* cycles since the counters were saved */
-static int64_t s_buzz_until;
-static bool s_probe_down;       /* valve output */
+static int64_t s_buzz_until;    /* NG buzzer */
+static int64_t s_alarm_t;       /* when the alarm came, for the alarm buzzer */
 static uint32_t s_read_seq;     /* field gauge_seq at the last sample */
 static int s_read_n;
 static int64_t s_read_sum;
@@ -254,6 +246,7 @@ static void raise_alarm(const char *code, const char *title, const char *cause)
         return; /* the first error stands */
     }
     s_alarm_code = code;
+    s_alarm_t = now_us();
     strlcpy(s_alarm_title, title, sizeof s_alarm_title);
     strlcpy(s_alarm_cause, cause ? cause : "", sizeof s_alarm_cause);
     const machine_alarm_spec_t spec = {
@@ -262,7 +255,7 @@ static void raise_alarm(const char *code, const char *title, const char *cause)
         .title = s_alarm_title,
         .source = "Sequence",
         .cause = s_alarm_cause,
-        .remedy = "Remove the cause, then press RESET.",
+        .remedy = "Remove the cause, then press Reset on the Main page.",
     };
     machine_alarm_update(&spec, true);
     ESP_LOGW(TAG, "alarm %s: %s (%s)", code, title, s_alarm_cause);
@@ -286,12 +279,11 @@ static void set_result(uint8_t r)
     xSemaphoreGive(s_lock);
 }
 
-/* An error during a cycle: stop the axis, lift the probe, no result. */
+/* An error during a cycle: stop the axis, no result. */
 static void fail(const char *code, const char *title, const char *cause, bool quick)
 {
     raise_alarm(code, title, cause);
     axis_simple(quick ? ECAT_AXIS_QUICK_STOP : ECAT_AXIS_STOP);
-    s_probe_down = false;
     set_result(RIO_RESULT_ERROR);
     go(ST_ALARM);
 }
@@ -331,8 +323,8 @@ static bool plc_alive(const seq_cfg_t *c)
 static uint16_t inputs(const seq_cfg_t *c)
 {
     if (c->flags & SEQ_F_NO_PLC) {
-        /* Bench test: the safety inputs read healthy, the part is there, no probe cylinder. */
-        return RIO_IN_STOP_OK | RIO_IN_ESTOP_OK | RIO_IN_DOOR_OK | RIO_IN_PART | RIO_IN_PROBE_UP;
+        /* Bench test: the E-stop reads released. */
+        return RIO_IN_ESTOP_OK;
     }
     return s_field.plc_ok ? s_field.plc_regs[RIO_R_INPUTS] : 0;
 }
@@ -348,12 +340,6 @@ static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     }
     if (!(in & RIO_IN_ESTOP_OK)) {
         return "Emergency stop";
-    }
-    if (!(in & RIO_IN_STOP_OK)) {
-        return "Stop pressed";
-    }
-    if ((c->flags & SEQ_F_DOOR) && !(in & RIO_IN_DOOR_OK)) {
-        return "Guard open";
     }
     if (!s_axes.in_op) {
         return "EtherCAT not in OP";
@@ -373,9 +359,6 @@ static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     }
     if (s_pts.n_axes != 1 || s_pts.n_points < SEQ_POINTS) {
         return "Teach P01-P04 first";
-    }
-    if ((c->flags & SEQ_F_PART) && !(in & RIO_IN_PART)) {
-        return "No part";
     }
     if ((c->flags & SEQ_F_HOME) && !a->homed && !a->home_method_valid) {
         return "Homing method not set in the drive";
@@ -453,11 +436,14 @@ static void start_cycle(void)
     go(ST_ENABLE);
 }
 
-static void start_move(int32_t pos, uint8_t speed_pct)
+/* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. */
+static void move_to(int pt, step_t next)
 {
-    s_target = pos;
+    s_target = s_pts.pt[pt].pos[0];
     s_seen_moving = false;
-    if (!axis_cmd(ECAT_AXIS_MOVE_ABS, pos, speed_pct)) {
+    if (axis_cmd(ECAT_AXIS_MOVE_ABS, s_target, s_pts.pt[pt].speed_pct)) {
+        go(next);
+    } else {
         fail("R02", "Axis command refused", "Command queue full", false);
     }
 }
@@ -489,26 +475,6 @@ static int move_state(void)
     }
     if (ms > machine_timer_ms(T_MOVE)) {
         fail("R03", "Move time-out", "The axis did not reach the position within T03", false);
-        return -1;
-    }
-    return 0;
-}
-
-/* @return 1 reached, 0 waiting, -1 failed */
-static int probe_state(bool down, uint16_t in)
-{
-    if (!(s_cfg.flags & SEQ_F_PROBE_CYL)) {
-        return 1;
-    }
-    s_probe_down = down;
-    bool at = down ? (in & RIO_IN_PROBE_DOWN) && !(in & RIO_IN_PROBE_UP)
-                   : (in & RIO_IN_PROBE_UP) && !(in & RIO_IN_PROBE_DOWN);
-    if (at) {
-        return 1;
-    }
-    if (ms_in_step() > machine_timer_ms(T_CYL)) {
-        fail("R06", "Probe cylinder time-out", down ? "Down sensor not reached within T05" : "Up sensor not reached within T05",
-             false);
         return -1;
     }
     return 0;
@@ -574,13 +540,9 @@ static void step(uint16_t in, bool plc_ok)
             fail("R02", "Axis lost", "The axis left OP", false);
             return;
         }
-        if ((c->flags & SEQ_F_DOOR) && !(in & RIO_IN_DOOR_OK)) {
-            fail("R08", "Guard opened", "The guard opened during the cycle", true);
-            return;
-        }
     }
     if (running()) {
-        bool stop = s_req_stop || !(in & RIO_IN_STOP_OK);
+        bool stop = s_req_stop;
         bool moving = s_step == ST_MOVE || s_step == ST_RETURN;
         if (moving && (c->flags & SEQ_F_HOLD) && !(c->flags & SEQ_F_NO_PLC) &&
             !((in & RIO_IN_START1) && (in & RIO_IN_START2))) {
@@ -589,7 +551,6 @@ static void step(uint16_t in, bool plc_ok)
         if (stop) {
             s_req_stop = false;
             axis_simple(ECAT_AXIS_STOP);
-            s_probe_down = false;
             set_result(RIO_RESULT_ABORTED);
             ESP_LOGW(TAG, "cycle stopped by the operator");
             go(ST_STOP);
@@ -599,7 +560,6 @@ static void step(uint16_t in, bool plc_ok)
 
     switch (s_step) {
     case ST_IDLE: {
-        s_probe_down = false;
         bool start = two_hand(in) && !(c->flags & SEQ_F_NO_PLC);
         if (s_req_start) {
             s_req_start = false;
@@ -621,7 +581,7 @@ static void step(uint16_t in, bool plc_ok)
                 axis_simple(ECAT_AXIS_HOME);
                 go(ST_HOME);
             } else {
-                go(ST_PROBE_UP_FIRST);
+                move_to(0, ST_MOVE);
             }
         } else if (ms_in_step() == 0 || a->job == ECAT_JOB_IDLE) {
             if (ms_in_step() < SEQ_PERIOD_MS * 2) {
@@ -638,25 +598,14 @@ static void step(uint16_t in, bool plc_ok)
         if (ms_in_step() >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
             fail("R04", "Homing failed", ecat_axis_error_text(a->error), false);
         } else if (ms_in_step() >= MOVE_MIN_MS && a->homed && a->job == ECAT_JOB_IDLE) {
-            go(ST_PROBE_UP_FIRST);
+            move_to(0, ST_MOVE);
         } else if (ms_in_step() > machine_timer_ms(T_HOME)) {
             axis_simple(ECAT_AXIS_STOP);
             fail("R04", "Homing failed", "Not homed within T07", false);
         }
         break;
-    case ST_PROBE_UP_FIRST:
-        if (probe_state(false, in) == 1) {
-            start_move(s_pts.pt[0].pos[0], s_pts.pt[0].speed_pct);
-            go(ST_MOVE);
-        }
-        break;
     case ST_MOVE:
         if (move_state() == 1) {
-            go(ST_PROBE_DOWN);
-        }
-        break;
-    case ST_PROBE_DOWN:
-        if (probe_state(true, in) == 1) {
             go(ST_SETTLE);
         }
         break;
@@ -683,34 +632,22 @@ static void step(uint16_t in, bool plc_ok)
                 xSemaphoreTake(s_lock, portMAX_DELAY);
                 s_pub.h[s_point] = (int32_t)(s_read_sum / s_read_n);
                 s_pub.h_valid[s_point] = true;
+                if (s_point + 1 < SEQ_POINTS) {
+                    s_pub.point = (uint8_t)(s_point + 1);
+                }
                 xSemaphoreGive(s_lock);
-                go(ST_PROBE_UP);
+                if (++s_point < SEQ_POINTS) {
+                    move_to(s_point, ST_MOVE);
+                } else {
+                    move_to(0, ST_RETURN);
+                }
             }
         } else if (ms_in_step() > machine_timer_ms(T_READ)) {
             fail("R05", "Height reading error", "No new gauge reading within T08", false);
         }
         break;
-    case ST_PROBE_UP:
-        if (probe_state(false, in) == 1) {
-            if (++s_point < SEQ_POINTS) {
-                xSemaphoreTake(s_lock, portMAX_DELAY);
-                s_pub.point = (uint8_t)s_point;
-                xSemaphoreGive(s_lock);
-                start_move(s_pts.pt[s_point].pos[0], s_pts.pt[s_point].speed_pct);
-                go(ST_MOVE);
-            } else {
-                start_move(s_pts.pt[0].pos[0], s_pts.pt[0].speed_pct);
-                go(ST_RETURN);
-            }
-        }
-        break;
     case ST_RETURN:
         if (move_state() == 1) {
-            go(ST_PROBE_UP_LAST);
-        }
-        break;
-    case ST_PROBE_UP_LAST:
-        if (probe_state(false, in) == 1) {
             evaluate();
             go(ST_IDLE);
         }
@@ -721,14 +658,8 @@ static void step(uint16_t in, bool plc_ok)
         }
         break;
     case ST_ALARM: {
-        s_probe_down = false;
-        static bool reset_was;
-        const bool reset = (in & RIO_IN_RESET) != 0;
-        if (ms_in_step() < SEQ_PERIOD_MS) {
-            reset_was = reset; /* a button already held when the alarm came does not clear it */
-        }
-        bool req = s_req_reset || (reset && !reset_was);
-        reset_was = reset;
+        /* No Reset button on the machine: Reset on the HMI's Main page (or console "seq reset"). */
+        bool req = s_req_reset;
         s_req_reset = false;
         if (req) {
             if (s_estop_alarm && !(in & RIO_IN_ESTOP_OK)) {
@@ -743,7 +674,7 @@ static void step(uint16_t in, bool plc_ok)
     }
 }
 
-/* Lamps, buzzer and valve (rotary_io.h). */
+/* Lamps and buzzer (rotary_io.h). */
 static uint16_t outputs(bool ready)
 {
     const int64_t t = now_us();
@@ -757,25 +688,24 @@ static uint16_t outputs(bool ready)
     result = s_pub.result;
     xSemaphoreGive(s_lock);
     if (running() || s_step == ST_STOP) {
-        o |= RIO_OUT_GREEN;
-    } else if (s_step == ST_IDLE) {
-        o |= (ready || blink) ? RIO_OUT_YELLOW : 0;
-        o |= ready ? RIO_OUT_START_LED : 0;
+        o |= RIO_OUT_BUSY;
+    } else if (s_step == ST_IDLE && ready) {
+        o |= RIO_OUT_START_LED;
     }
     if (s_step == ST_ALARM) {
-        o |= RIO_OUT_RED | RIO_OUT_BUZZER;
+        o |= blink ? RIO_OUT_BUSY : 0;
+        if (blink && t - s_alarm_t < (int64_t)machine_timer_ms(T_ALARM_BUZZ) * 1000) {
+            o |= RIO_OUT_BUZZER; /* beeping for T05, then quiet; BUSY keeps blinking until Reset */
+        }
     }
     if (t < s_buzz_until) {
         o |= RIO_OUT_BUZZER;
     }
     if (s_step == ST_IDLE && result == RIO_RESULT_OK) {
-        o |= RIO_OUT_OK_LAMP | RIO_OUT_RES_OK;
+        o |= RIO_OUT_OK_LAMP;
     }
     if (s_step == ST_IDLE && result == RIO_RESULT_NG) {
-        o |= RIO_OUT_NG_LAMP | RIO_OUT_RES_NG;
-    }
-    if (s_probe_down) {
-        o |= RIO_OUT_PROBE_DN;
+        o |= RIO_OUT_NG_LAMP;
     }
     return o;
 }
@@ -830,17 +760,13 @@ static void seq_task(void *arg)
         s_pub.auto_mode = s_auto;
         s_pub.force = s_force_out >= 0 && s_step == ST_IDLE;
         if (s_step != ST_IDLE && s_step != ST_ALARM) {
-            /* 25 % per check position; within one, the steps after the move */
-            static const uint8_t in_point[] = {
-                [ST_MOVE] = 0, [ST_PROBE_DOWN] = 8, [ST_SETTLE] = 12, [ST_READ] = 18, [ST_PROBE_UP] = 23,
-            };
+            /* 24 % per check position; within one, the steps after the move */
+            static const uint8_t in_point[] = { [ST_MOVE] = 0, [ST_SETTLE] = 10, [ST_READ] = 16 };
             uint8_t p = 0;
             if (s_step == ST_RETURN) {
-                p = 95;
-            } else if (s_step == ST_PROBE_UP_LAST) {
-                p = 99;
-            } else if (s_step >= ST_MOVE && s_step <= ST_PROBE_UP) {
-                p = (uint8_t)(s_point * 25 + in_point[s_step]);
+                p = 96;
+            } else if (s_step >= ST_MOVE && s_step <= ST_READ) {
+                p = (uint8_t)(s_point * 24 + in_point[s_step]);
             }
             s_pub.progress = p;
             s_pub.elapsed_ms = (uint32_t)((now_us() - s_cycle_t0) / 1000);
@@ -899,9 +825,7 @@ static void print_cfg(const seq_cfg_t *c)
     } else {
         printf("limits off\n");
     }
-    printf("home %s, probe cylinder %s, part sensor %s, guard %s, hold buttons %s, PLC %s\n",
-           c->flags & SEQ_F_HOME ? "on" : "off", c->flags & SEQ_F_PROBE_CYL ? "on" : "off",
-           c->flags & SEQ_F_PART ? "on" : "off", c->flags & SEQ_F_DOOR ? "on" : "off",
+    printf("home %s, hold buttons %s, PLC %s\n", c->flags & SEQ_F_HOME ? "on" : "off",
            c->flags & SEQ_F_HOLD ? "on" : "off", c->flags & SEQ_F_NO_PLC ? "off (bench test)" : "on");
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         printf("  T%02d %-24s %6lu ms\n", i + 1, s_timer_defs[i].name, (unsigned long)machine_timer_ms(i));
@@ -918,8 +842,7 @@ static int cmd_cfg(int argc, char **argv)
     }
     const char *k = argv[2], *v = argc >= 4 ? argv[3] : "";
     static const struct { const char *name; uint8_t flag; bool invert; } flags[] = {
-        { "home", SEQ_F_HOME, false }, { "cyl", SEQ_F_PROBE_CYL, false }, { "part", SEQ_F_PART, false },
-        { "door", SEQ_F_DOOR, false }, { "hold", SEQ_F_HOLD, false }, { "plc", SEQ_F_NO_PLC, true },
+        { "home", SEQ_F_HOME, false }, { "hold", SEQ_F_HOLD, false }, { "plc", SEQ_F_NO_PLC, true },
     };
     for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         if (strcmp(k, flags[i].name) == 0) {
@@ -962,7 +885,7 @@ static int cmd_cfg(int argc, char **argv)
         }
     }
     printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
-           "seq cfg home|cyl|part|door|hold|plc on|off\n");
+           "seq cfg home|hold|plc on|off\n");
     return 1;
 save:
     if (seq_cfg_set(&c) != ESP_OK) {
@@ -1017,7 +940,7 @@ static int cmd_seq(int argc, char **argv)
     }
     if (argc >= 2) {
         printf("seq                  state, last result, IO\n"
-               "seq start|stop|reset as the buttons (start skips the two-hand check)\n"
+               "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
@@ -1136,6 +1059,7 @@ void seq_start(void)
     seq_cfg_t c;
     if (machine_store_load(CFG_KEY, &c, sizeof c) == ESP_OK && c.version == CFG_VERSION) {
         s_cfg = c;
+        s_cfg.flags &= (uint8_t)~SEQ_F_OLD_MASK;
     }
     counters_t n;
     if (machine_store_load(CNT_KEY, &n, sizeof n) == ESP_OK && n.version == 1) {

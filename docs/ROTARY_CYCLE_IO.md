@@ -15,9 +15,9 @@ Những điểm ghi **(chưa kiểm tra)** phải xác nhận lại trên PLC th
 
 | Thiết bị | Việc |
 |---|---|
-| Board HMI (ESP32-P4) | Chạy toàn bộ chu trình: trục CL3B-EC (EtherCAT), đọc đầu đo DL-RS1A, tính OK/NG, điều khiển đèn, còi và van qua PLC |
+| Board HMI (ESP32-P4) | Chạy toàn bộ chu trình: trục CL3B-EC (EtherCAT), đọc đầu đo DL-RS1A, tính OK/NG, điều khiển đèn và còi qua PLC |
 | PLC XBM-DN32S | IO từ xa, chương trình chỉ có ba lệnh MOV (mục 5): đầu vào → D0000, coil M0000–M000F → đầu ra P0020–P002F, đầu ra → D0002 |
-| Mạch an toàn | E-stop phải cắt nguồn động lực hoặc STO của driver bằng relay an toàn, **không** đi qua board hay PLC. PLC chỉ đọc tiếp điểm phản hồi (X4) |
+| Mạch an toàn | E-stop phải cắt nguồn động lực hoặc STO của driver bằng relay an toàn, **không** đi qua board hay PLC. PLC chỉ đọc tiếp điểm EMG (X0) |
 
 Hai nút start được xử lý bằng phần mềm: cả hai phải được nhấn trong vòng T01 (mặc định 0,5 s), và phải nhả cả hai thì mới start được lần sau. Logic này **không phải chức năng an toàn**. Nếu hai nút dùng để giữ tay người vận hành tránh xa vùng nguy hiểm, cần dùng relay an toàn hai tay (ISO 13851, loại IIIA trở lên).
 
@@ -27,37 +27,44 @@ Bốn vị trí kiểm tra là bốn điểm teach đầu tiên (**P01–P04**) 
 
 | Bước | Việc | Điều kiện đi tiếp | Lỗi |
 |---|---|---|---|
-| 0. Sẵn sàng | Đèn vàng sáng liên tục, đèn hai nút start sáng. Thiếu điều kiện thì đèn vàng nhấp nháy, console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
+Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng không có nút STOP và RESET (IO list của bạn, 2026-11-30). Stop và Reset nằm trên trang Main của HMI.
+
+| Bước | Việc | Điều kiện đi tiếp | Lỗi |
+|---|---|---|---|
+| 0. Sẵn sàng | Đèn hai nút start (Y8) sáng. Thiếu điều kiện thì đèn tắt; trang Main và console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
 | 1. Servo on | Xóa lỗi cũ của trục, ENABLE | Operation enabled | R02 sau 3 s |
 | 2. Homing | Chỉ lần đầu sau khi bật máy, khi `home on`, theo phương pháp đặt trong driver (0x6098) | Homed | R04 sau T07 |
-| 3. Nhấc đầu đo | Chỉ khi `cyl on`: tắt van, chờ cảm biến trên | X7 = 1, X8 = 0 | R06 sau T05 |
-| 4. Quay đến Pn | Lệnh PP đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |
-| 5. Hạ đầu đo | Chỉ khi `cyl on`: bật van, chờ cảm biến dưới | X8 = 1, X7 = 0 | R06 |
-| 6. Chờ ổn định | T02 (mặc định 300 ms) | — | — |
-| 7. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
-| 8. Nhấc đầu đo | Như bước 3 | | |
-| — | Lặp lại bước 4–8 cho P01, P02, P03, P04 | | |
-| 9. Về P01 | PP về P01 | | |
-| 10. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, và nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên]. Ngược lại là **NG** | → bước 0 | — |
+| 3. Quay đến Pn | Lệnh PP đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |
+| 4. Chờ ổn định | T02 (mặc định 300 ms) | — | — |
+| 5. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
+| — | Lặp lại bước 3–5 cho P01, P02, P03, P04 | | |
+| 6. Về P01 | PP về P01 | | |
+| 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, và nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên]. Ngược lại là **NG** | → bước 0 | — |
 
-**Kết quả:** đèn OK hoặc NG (Y4/Y5) và tín hiệu Y8/Y9 giữ nguyên đến lần start sau. Còi kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
+Đèn BUSY (Y2) sáng liên tục từ bước 1 đến hết bước 7.
+
+**Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
 
 **Dừng:**
-- Nhấn STOP (X2) hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, đầu đo được nhấc, kết quả ABORTED, về bước 0.
+- Nút Stop trên trang Main hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, kết quả ABORTED, về bước 0.
 - Nếu bật `hold on`: nhả một trong hai nút start trong lúc trục đang quay cũng dừng như vậy.
 
-**Alarm:** trục dừng (quick stop với R01, R07, R08), đầu đo được nhấc, kết quả ERROR, đèn đỏ sáng, còi kêu. Nhấn RESET (X3) hoặc `seq reset` để xóa. Với R01, phải nhả E-stop trước.
+**Alarm:**
+- Trục dừng (quick stop với R01 và R07), kết quả ERROR.
+- Đèn BUSY nhấp nháy 1 Hz cho đến khi Reset.
+- Còi kêu ngắt quãng trong T05 (mặc định 5 s) rồi im.
+- Xóa bằng nút Reset trên trang Main hoặc `seq reset`. Với R01, phải nhả EMG trước.
 
 | Mã | Nội dung |
 |---|---|
-| R01 | E-stop trong lúc chạy (X4 = 0) |
+| R01 | EMG trong lúc chạy (X0 = 0) |
 | R02 | Lỗi trục: không servo on được, drive báo lỗi, không đúng vị trí, hoặc mất trục khỏi OP |
 | R03 | Quá thời gian di chuyển (T03) |
 | R04 | Homing hỏng hoặc quá T07 |
 | R05 | Lỗi đọc độ cao: giá trị lỗi, vượt dải, "------", hoặc không có giá trị mới trong T08 |
-| R06 | Xi lanh đầu đo không tới cảm biến trong T05 |
 | R07 | PLC không trả lời (hoặc, khi PLC có heartbeat D0001, heartbeat đứng yên) quá T06 |
-| R08 | Mở cửa che khi đang chạy (khi `door on`) |
+
+R06 và R08 (xi lanh, cửa che) đã bỏ cùng với các IO đó.
 
 Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lời) và P01 (PLC không trả lời).
 
@@ -69,7 +76,7 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | T02 | Chờ ổn định trước khi đo | 300 ms | 0–10000 |
 | T03 | Thời gian tối đa một lần di chuyển | 10000 ms | 500–60000 |
 | T04 | Còi khi NG | 2000 ms | 0–10000 |
-| T05 | Thời gian tối đa của xi lanh đầu đo | 2000 ms | 100–10000 |
+| T05 | Còi khi có alarm (kêu ngắt quãng rồi im) | 5000 ms | 0–60000 |
 | T06 | Thời gian tối đa PLC không trả lời / heartbeat đứng yên | 1000 ms | 200–10000 |
 | T07 | Thời gian tối đa homing | 30000 ms | 1000–60000 |
 | T08 | Thời gian tối đa chờ một lần đọc mới | 2000 ms | 200–10000 |
@@ -84,9 +91,6 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | `seq cfg gauge <id>` | 00 | ID amplifier trên DL-RS1A |
 | `seq cfg axis <tên>` | AX1 | Trục xoay |
 | `seq cfg home on\|off` | on | Homing trước chu trình đầu tiên |
-| `seq cfg cyl on\|off` | off | Có xi lanh nhấc đầu đo (X7, X8, Y7) |
-| `seq cfg part on\|off` | off | Cần cảm biến có phôi (X5) mới cho start |
-| `seq cfg door on\|off` | off | Cần cửa che đóng (X6) |
 | `seq cfg hold on\|off` | off | Phải giữ hai nút trong lúc trục quay |
 | `seq cfg plc on\|off` | on | `off`: thử trên bàn không có PLC, chỉ start bằng `seq start` |
 
@@ -97,40 +101,30 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 - **Đầu vào:** 16 điểm, 24 VDC, chọn được sink hoặc source, chung một COM. Khoảng 4 mA mỗi điểm (X0–X3 khoảng 7 mA). Bộ lọc mặc định 3 ms [HW 7.2.3].
 - **Đầu ra:** 16 điểm transistor **sink**, 12/24 VDC, tối đa **0,2 A mỗi điểm** (2 A mỗi COM). Phải cấp nguồn 12/24 V riêng cho đầu ra: chân B01/B02 là +24 V, chân A01/A02 là COM [HW 7.3.3]. Tải trên 0,2 A (van, còi lớn) phải đi qua relay trung gian.
 - Địa chỉ: đầu vào **P0000–P000F**, đầu ra **P0020–P002F** [HW 6.8, p. 6-12; 7.3.3].
-- Tiếp điểm NC (STOP, phản hồi E-stop, cửa) đọc ra 1 khi bình thường, nên đứt dây sẽ được hiểu là "dừng".
+- Theo IO list của bạn (2026-11-30). Tên trên trang IO monitor giống bảng dưới.
 
 ### Đầu vào
 
 | Bit | Địa chỉ | Tên | Tiếp điểm | 1 nghĩa là | Ghi chú |
 |---|---|---|---|---|---|
-| X0 | P0000 | START 1 (trái) | NO | đang nhấn | Nút có đèn (đèn = Y6) |
-| X1 | P0001 | START 2 (phải) | NO | đang nhấn | Nút có đèn (đèn = Y6) |
-| X2 | P0002 | STOP | **NC** | không nhấn | |
-| X3 | P0003 | RESET | NO | đang nhấn | Xóa alarm |
-| X4 | P0004 | Phản hồi E-stop | **NC** | E-stop đã nhả, mạch an toàn OK | Tiếp điểm phụ của relay an toàn |
-| X5 | P0005 | Cảm biến có phôi | NO | có phôi | Tùy chọn (`part`) |
-| X6 | P0006 | Cửa che / màn chắn sáng | **NC** | đóng | Tùy chọn (`door`) |
-| X7 | P0007 | Xi lanh đầu đo: trên | NO | đầu đo đã lên | Tùy chọn (`cyl`) |
-| X8 | P0008 | Xi lanh đầu đo: dưới | NO | đầu đo đã xuống | Tùy chọn (`cyl`) |
-| X9–XF | P0009–P000F | Dự phòng | | | |
+| X0 | P0000 | EMG | **NC (giả định)** | EMG đã nhả | Đứt dây cũng đọc là EMG. Nếu nút của bạn là NO, báo tôi đảo logic |
+| X1 | P0001 | START_BUTTON #1 | NO | đang nhấn | Nút có đèn (đèn = Y8) |
+| X2 | P0002 | START_BUTTON #2 | NO | đang nhấn | Nút có đèn (đèn = Y8) |
+| X3–XF | P0003–P000F | Dự phòng | | | |
 
 ### Đầu ra
 
 | Bit | Địa chỉ | Tên | Bật khi |
 |---|---|---|---|
-| Y0 | P0020 | Đèn tháp xanh | Chu trình đang chạy |
-| Y1 | P0021 | Đèn tháp vàng | Sẵn sàng (sáng liên tục); chưa sẵn sàng (nhấp nháy 1 Hz) |
-| Y2 | P0022 | Đèn tháp đỏ | Alarm (và khi mất liên lạc với board, nếu có watchdog tùy chọn ở mục 5) |
-| Y3 | P0023 | Còi | Alarm; NG trong T04 |
-| Y4 | P0024 | Đèn OK | Kết quả OK, giữ đến lần start sau |
-| Y5 | P0025 | Đèn NG | Kết quả NG, giữ đến lần start sau |
-| Y6 | P0026 | Đèn hai nút start | Cho phép start |
-| Y7 | P0027 | Van xi lanh đầu đo (1 = xuống) | Tùy chọn (`cyl`) |
-| Y8 | P0028 | Tín hiệu kết quả OK | Cho máy sau hoặc người vận hành |
-| Y9 | P0029 | Tín hiệu kết quả NG | |
+| Y0 | P0020 | LED OK | Kết quả OK, giữ đến lần start sau |
+| Y1 | P0021 | LED NG | Kết quả NG, giữ đến lần start sau |
+| Y2 | P0022 | LED BUSY | Đang chạy (sáng liên tục); alarm (nhấp nháy 1 Hz) |
+| Y3–Y7 | P0023–P0027 | Dự phòng | |
+| Y8 | P0028 | LED START_BUTTON | Sẵn sàng: start được |
+| Y9 | P0029 | BUZZER | NG trong T04; alarm, kêu ngắt quãng trong T05 |
 | YA–YF | P002A–P002F | Dự phòng | |
 
-P0020 và P0021 là đầu ra phát xung tốc độ cao, chỉ chịu 0,1 A [HW 7.3.3]. Đèn tháp LED 24 V thường dưới mức này, nhưng phải kiểm tra lại.
+P0020 và P0021 là đầu ra phát xung tốc độ cao, chỉ chịu 0,1 A [HW 7.3.3]. LED OK và LED NG nằm ở hai chân này: kiểm tra dòng của đèn, đèn LED 24 V thường dưới 0,1 A.
 
 ## 4. Cổng nối tiếp và bảng thanh ghi Modbus
 
@@ -186,7 +180,7 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
 ```
 
 **Điểm cần lưu ý:**
-- Với chương trình này, nếu board treo hoặc mất nguồn, PLC giữ nguyên đầu ra cuối cùng: van đầu đo vẫn hạ, đèn xanh vẫn sáng. Trục thì không quay nữa, vì nó chỉ chạy theo lệnh của board, còn driver tự tắt khi mất EtherCAT.
+- Với chương trình này, nếu board treo hoặc mất nguồn, PLC giữ nguyên đầu ra cuối cùng, chẳng hạn đèn BUSY vẫn sáng hoặc còi vẫn kêu. Trục thì không quay nữa, vì nó chỉ chạy theo lệnh của board, còn driver tự tắt khi mất EtherCAT.
 - Nếu muốn PLC tự tắt đầu ra khi mất board, đặt `CONFIG_ROTARY_PLC_WRITE_COUNT` = 5 rồi thêm watchdog trên D0011. **Gốc thời gian của timer chưa kiểm tra.**
 
 ```
@@ -194,7 +188,7 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
                      RST  T0000
 (D0011 =  D0021)     TON  T0000  10     ; không đổi 1 s (timer 100 ms) -> mất board
 (NOT T0000)          MOV  M000   P002   ; thay cho lệnh MOV M000 P002 ở trên
-(T0000)              MOV  h0004  P002   ; mất board: chỉ bật đèn đỏ Y2
+(T0000)              MOV  h0004  P002   ; mất board: chỉ bật LED BUSY (Y2)
 ```
 
 - Heartbeat PLC (tùy chọn): `(sườn lên _T100MS) INC D0001`. Khi có heartbeat, nếu PLC chuyển sang STOP nhưng cổng Cnet vẫn trả lời, board vẫn nhận ra (sau T06).
@@ -204,11 +198,12 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
 - **Chưa có PLC:** `seq cfg plc off`, rồi `seq start`. Vẫn cần trục ở OP, đầu đo trả lời, và đã teach P01–P04.
 - **Có PLC:**
   - `plc` in D0000–D0002. Nhấn từng nút và xem bit tương ứng đổi.
-  - `seq out <hex>` (chỉ khi máy đứng yên) đặt word đầu ra để thử từng đèn, còi và van. Ví dụ `seq out 0010` bật đèn OK (Y4). `seq out off` trả đầu ra về cho trình tự.
+  - `seq out <hex>` (chỉ khi máy đứng yên) đặt word đầu ra để thử từng đèn và còi. Ví dụ `seq out 0001` bật LED OK (Y0), `seq out 0200` bật còi (Y9). `seq out off` trả đầu ra về cho trình tự. Cách khác: chuyển Manual, rồi dùng force trên trang IO monitor.
   - `seq` in word đầu ra yêu cầu (M000) cạnh word đọc lại (D0002). Hai số phải bằng nhau.
 - `seq` in trạng thái, H1–H4, ΔH, kết quả và bộ đếm.
 - **Ngày 2026-11-28**, trên board không có trục, PLC hay đầu đo:
   - Trình tự chạy và báo đúng lý do chưa sẵn sàng: "PLC not answering"; ở chế độ `plc off` là "EtherCAT not in OP".
-  - Word đầu ra là 0x0002 (đèn vàng nhấp nháy); `seq out 0011` đổi được word này.
+  - Word đầu ra là 0x0002 (đèn vàng nhấp nháy, theo bản đồ IO cũ); `seq out 0011` đổi được word này.
+- **Ngày 2026-11-30:** bản đồ IO mới (EMG, hai nút start, LED OK/NG/BUSY/START, còi). Đã build và chạy trên board.
   - Test host đạt cả FC05.
   - **Chưa ghi coil vào PLC thật, chưa chạy một chu trình nào.**

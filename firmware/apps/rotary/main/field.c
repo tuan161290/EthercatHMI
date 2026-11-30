@@ -85,6 +85,15 @@ static int probe_candidate(role_t role)
         return -1;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    /* Once the gauge is found, the gauge probe asks no other cable, so the PLC probe must not
+     * wait for it any more (before this, a PLC on the second cable was never probed). */
+    bool gauge_found = false;
+    for (int i = 0; i < USB_SERIAL_MAX_PORTS; i++) {
+        uint32_t gen;
+        if (s_role[i].role == ROLE_GAUGE && slot_open(i, &gen, NULL) && s_role[i].gen == gen) {
+            gauge_found = true;
+        }
+    }
     for (int i = 0; i < USB_SERIAL_MAX_PORTS && found < 0; i++) {
         uint32_t gen;
         slot_role_t *r = &s_role[i];
@@ -100,8 +109,9 @@ static int probe_candidate(role_t role)
         if (r->role != ROLE_NONE || r->busy) {
             continue;
         }
-        /* The PLC probe waits until the gauge probe has asked this cable once. */
-        if (role == ROLE_PLC && r->gauge_no_gen != gen) {
+        /* The PLC probe waits until the gauge probe has asked this cable once, or found the gauge
+         * elsewhere. */
+        if (role == ROLE_PLC && r->gauge_no_gen != gen && !gauge_found) {
             continue;
         }
         r->busy = true;
