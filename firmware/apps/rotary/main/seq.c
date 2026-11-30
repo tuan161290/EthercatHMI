@@ -581,12 +581,16 @@ static void org_done(void)
  *     units from the sensor's origin), then homing method 35, which makes the actual position 0.
  *     The CL3B-EC ignores the home offset 0x607C, so 0 is the only position method 35 can set
  *     (docs/ROTARY_CYCLE_IO.md, tested 2026-11-30).
- *   - Only there: not at the end of every cycle. The CL3B-EC is a closed-loop stepper whose
- *     position flickers by one encoder step (9 units) at a standstill (seen 2026-11-30), so every
- *     preset may shift the origin by a step, and over thousands of cycles that would add up. The
- *     position grows by one turn per cycle instead; past REHOME_TURNS the next cycle references
- *     again from the sensor (about 3 s once per 1000 cycles). Without home (bench) it grows until
- *     R08, near the end of the drive's 32-bit range (about 59000 turns).
+ *   - End of every cycle and ORG (user, 2026-11-30: reset the actual position once per cycle): the
+ *     axis stands a whole number of turns from 0 and method 35 sets 0 again. The CL3B-EC is a
+ *     closed-loop stepper whose position may flicker by one encoder step (9 units) at a standstill
+ *     and reach the target a moment after the move is reported done (seen 2026-11-30); a preset on
+ *     a flickered value would shift the origin by that step. So it waits until the position reads
+ *     the target exactly for PRESET_STABLE cycles in a row, and skips this cycle's preset (no shift)
+ *     if that does not happen within PRESET_WAIT_MS. To bound whatever could still add up, a cycle
+ *     references again from the sensor every REHOME_CYCLES cycles (about 3 s), and past
+ *     REHOME_TURNS when presets are off (`seq cfg preset off`) or keep being skipped.
+ *     Without home (bench) the position may grow until R08 (about 59000 turns).
  *   - P05 taught anywhere but 0 (Teaching, `seq work`) means a new work position: no cycle until
  *     ORG, which presets 0 there and moves P01-P05 by the same amount, so the check positions keep
  *     their place on the jig. A P05 stored by older firmware is taken over the same way.
@@ -595,6 +599,8 @@ static void org_done(void)
 #define WRK_VERSION   1
 #define PRESET_METHOD 35 /* CiA402: actual position becomes the home position, no motion */
 #define REHOME_TURNS  1000
+#define REHOME_CYCLES 1000 /* cycles between two references from the sensor (home on) */
+#define PRESET_STABLE 5    /* cycles of SEQ_PERIOD_MS at the target exactly before a preset: 100 ms */
 
 typedef struct {
     uint16_t version;
@@ -607,6 +613,7 @@ static work_ref_t s_wrk;     /* under s_lock */
 static int64_t s_turn;       /* drive units per jig turn, 0 = plain absolute moves */
 static int s_fwd = 1;        /* +1 / -1: the way P01 -> P02 goes round */
 static bool s_ref;           /* referenced (sensor, work position, preset) since the bus came up */
+static uint32_t s_since_ref; /* cycles since that reference */
 static bool s_m35;           /* 0x6098 may still hold method 35: write the sensor's method back */
 static int32_t s_shift;      /* P05 of a new work position: P01-P05 move by -s_shift after the preset */
 static enum { AFTER_REF, AFTER_ORG, AFTER_END } s_after;
@@ -960,6 +967,9 @@ static int work_point(void)
  * (or ends there when no point is taught). */
 static void after_ref(void)
 {
+    if (!s_ref) {
+        s_since_ref = 0;
+    }
     s_ref = true;
     if (!s_org) {
         move_to(0, ST_MOVE);
@@ -1008,19 +1018,27 @@ static void after_preset(void)
     }
 }
 
-/* At the work position at the end of a cycle or ORG. */
+/* At the work position at the end of a cycle or ORG: position 0 again (method 35), see "Rotary jig". */
 static void end_return(int after)
 {
+    if (after == AFTER_END) {
+        s_since_ref++;
+    }
+    if (!(s_cfg.flags & SEQ_F_NO_PRESET) && s_turn > 0 && p05_taught() && !work_moved() && s_target != 0 &&
+        (int64_t)s_target % s_turn == 0) {
+        start_preset(after);
+        return;
+    }
     s_after = after;
-    after_preset(); /* no preset here (see "Rotary jig" above) */
+    after_preset();
 }
 
-/* Many turns since the reference: the next cycle references again (with home on). */
+/* Time to reference again from the sensor (with home on): many cycles or many turns since the last. */
 static bool far_from_home(void)
 {
     const ecat_axis_status_t *a = axis();
     const int64_t p = a ? a->position : 0;
-    return s_turn > 0 && (p < 0 ? -p : p) > REHOME_TURNS * s_turn;
+    return s_since_ref >= REHOME_CYCLES || (s_turn > 0 && (p < 0 ? -p : p) > REHOME_TURNS * s_turn);
 }
 
 static void step(uint16_t in, bool plc_ok)
@@ -1165,13 +1183,17 @@ static void step(uint16_t in, bool plc_ok)
         break;
     case ST_PRESET_WAIT:
         s_exact = a->position == s_target ? s_exact + 1 : 0;
-        if (s_exact >= 3) {
+        if (s_exact >= PRESET_STABLE) {
             do_preset();
         } else if (ms_in_step() > PRESET_WAIT_MS) {
-            /* Not still on the target (flicker): preset anyway, off by a step at most (move_state
-             * checked the position); the sensor's repeatability is of that order too. */
             ESP_LOGW(TAG, "standing %ld units from the work position at the preset", (long)(a->position - s_target));
-            do_preset();
+            if (s_after == AFTER_REF) {
+                /* After homing: preset anyway, off by a step at most (move_state checked the
+                 * position); the sensor's repeatability is of that order too. */
+                do_preset();
+            } else {
+                after_preset(); /* end of a cycle: no preset this time, so the origin cannot shift */
+            }
         }
         break;
     case ST_PRESET:
@@ -1379,6 +1401,8 @@ static void seq_task(void *arg)
                 p = s_step == ST_ENABLE ? 5 : s_step == ST_HOME ? 30 : s_step == ST_TO_REF ? 60 : s_step == ST_RETURN ? 90 : 80;
             } else if (s_step == ST_RETURN) {
                 p = 96;
+            } else if ((s_step == ST_PRESET || s_step == ST_PRESET_WAIT) && s_after == AFTER_END) {
+                p = 99;
             } else if (s_step >= ST_MOVE && s_step <= ST_READ) {
                 p = (uint8_t)(s_point * 24 + in_point[s_step]);
             }
@@ -1475,8 +1499,9 @@ static void print_cfg(const seq_cfg_t *c)
     printf("home sensor method %d%s, work position (0) %ld units from the sensor's origin%s\n", sensor_method(),
            w.method ? "" : " (the drive's)", (long)w.off, s_ref ? ", referenced" : ", not referenced yet");
     if (turn > 0) {
-        printf("one jig turn = %lld units: moves go one way round; past %d turns the next cycle homes again\n",
-               (long long)turn, REHOME_TURNS);
+        printf("one jig turn = %lld units: moves go one way round; position 0 again at the end of a cycle %s\n",
+               (long long)turn, (c->flags & SEQ_F_NO_PRESET) ? "off (seq cfg preset on)" : "on");
+        printf("cycles since homing on the sensor: %lu (again after %d)\n", (unsigned long)s_since_ref, REHOME_CYCLES);
     } else {
         printf("jig turn unknown (Settings > Servo: Unit deg and Distance/Rev): plain absolute moves\n");
     }
@@ -1496,6 +1521,7 @@ static int cmd_cfg(int argc, char **argv)
     const char *k = argv[2], *v = argc >= 4 ? argv[3] : "";
     static const struct { const char *name; uint8_t flag; bool invert; } flags[] = {
         { "home", SEQ_F_HOME, false }, { "hold", SEQ_F_HOLD, false }, { "plc", SEQ_F_NO_PLC, true },
+        { "preset", SEQ_F_NO_PRESET, true },
     };
     for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         if (strcmp(k, flags[i].name) == 0) {
@@ -1590,7 +1616,7 @@ static int cmd_cfg(int argc, char **argv)
 usage:
     printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
            "seq cfg master <tol mm> | <tol P01> <P02> <P03> <P04> | off | master set <M1> <M2> <M3> <M4> (mm) | master clear\n"
-           "seq cfg home|hold|plc on|off | homemethod <n> (home sensor, 0 = the drive's)\n");
+           "seq cfg home|hold|plc|preset on|off | homemethod <n> (home sensor, 0 = the drive's)\n");
     return 1;
 save:
     if (seq_cfg_set(&c) != ESP_OK) {

@@ -37,12 +37,12 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 |---|---|---|---|
 | 0. Sẵn sàng | Trang Main báo Ready. Thiếu điều kiện thì trang Main và console `seq` cho biết lý do | Hai nút start (T01), nút START trên Main (chỉ ở Auto), hoặc `seq start` | — |
 | 1. Servo on | Xóa lỗi cũ của trục, ENABLE, gửi lại mỗi 300 ms | Operation enabled | R02 sau 3 s |
-| 2. Lấy gốc | Khi `home on`: lần đầu sau khi bật máy, hoặc khi đã quá 1000 vòng. Homing bằng cảm biến, tới vị trí chờ, method 35 đặt 0 (xem "Di chuyển") | Vị trí 0 tại vị trí chờ | R04 sau T07, hoặc khi driver không nhận phương pháp homing (0x6098) |
+| 2. Lấy gốc | Khi `home on`: lần đầu sau khi bật máy, và sau mỗi 1000 chu trình (hoặc 1000 vòng). Homing bằng cảm biến, tới vị trí chờ, method 35 đặt 0 (xem "Di chuyển") | Vị trí 0 tại vị trí chờ | R04 sau T07, hoặc khi driver không nhận phương pháp homing (0x6098) |
 | 3. Quay đến Pn | Lệnh PP theo chiều của chu trình đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |
 | 4. Chờ ổn định | T02 (mặc định 300 ms) | — | — |
 | 5. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
 | — | Lặp lại bước 3–5 cho P01, P02, P03, P04 | | |
-| 6. Về vị trí làm việc | PP quay tiếp tới P05 (P01 nếu chưa teach P05) | | R08 khi vị trí gần hết dải 32 bit |
+| 6. Về vị trí làm việc | PP quay tiếp tới P05 (P01 nếu chưa teach P05), rồi method 35 đặt lại 0 (xem "Di chuyển") | | R04 khi method 35 hỏng; R08 khi vị trí gần hết dải 32 bit |
 | 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên], và nếu bật so sánh master thì \|Hn − Mn\| ≤ dung sai master của Pn (điểm nào đặt 0 thì không xét). Ngược lại là **NG** | → bước 0 | — |
 
 Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
@@ -57,7 +57,12 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
   2. Quay tới vị trí chờ (offset từ gốc cảm biến).
   3. Chờ vị trí thực đứng yên đúng đích, rồi chạy homing **method 35**: vị trí thực thành 0. Sau đó ghi lại phương pháp của cảm biến vào 0x6098.
   - Chỉ ghi vào RAM của driver, không ghi EEPROM. Mỗi lần homing bằng cảm biến, board đều ghi lại phương pháp trước, nên một lần method 35 bị cắt ngang (Stop, EMG, mất điện board) không ảnh hưởng lần homing sau.
-- **Không đặt 0 ở cuối mỗi chu trình.** Driver CL3B-EC là stepper vòng kín; khi đứng yên, vị trí đọc về dao động ±1 bước encoder (9 đơn vị). Đặt 0 mỗi chu trình thì mỗi lần có thể lệch thêm một bước, và qua hàng nghìn chu trình sai số sẽ cộng dồn. Vì vậy vị trí tăng thêm 1 vòng mỗi chu trình. Khi vượt 1000 vòng, chu trình kế tiếp tự lấy gốc lại từ cảm biến (khoảng 3 s, mỗi 1000 chu trình một lần). Khi `home off` (bàn thử), vị trí tăng đến gần giới hạn 32 bit (khoảng 59000 vòng) thì báo R08.
+- **Đặt lại 0 ở cuối mỗi chu trình** (và cuối ORG), theo yêu cầu của bạn: trục đứng ở vị trí chờ, cách 0 đúng một số nguyên vòng, rồi chạy method 35 để ActualPos về 0. Nhờ vậy vị trí không tăng thêm 36000 sau mỗi chu trình.
+  - Driver CL3B-EC là stepper vòng kín: khi đứng yên, vị trí đọc về có thể dao động một bước encoder (9 đơn vị), và có thể tới đích một lúc sau khi driver báo xong. Nếu method 35 chạy đúng lúc đọc lệch 9, gốc bị dịch 0,09°, và các lần dịch như vậy cộng dồn.
+  - Vì vậy board chờ đến khi vị trí đọc về **đúng bằng** đích liên tục 100 ms (5 chu kỳ 20 ms) mới đặt 0. Không đạt trong 1 s thì bỏ qua lần đó (gốc không dịch); chu trình sau sẽ thử lại.
+  - Để giới hạn sai số nếu vẫn có, cứ 1000 chu trình thì chu trình kế tiếp lấy gốc lại từ cảm biến (khoảng 3 s). Cũng lấy gốc lại khi vị trí vượt 1000 vòng (khi đã tắt đặt 0, hoặc nhiều lần bị bỏ qua).
+  - Tắt việc đặt 0 cuối chu trình: `seq cfg preset off` (bật lại: `preset on`). `seq cfg` cho biết đang bật hay tắt, và đã bao nhiêu chu trình kể từ lần homing bằng cảm biến.
+  - Khi `home off` (bàn thử) mà việc đặt 0 bị tắt, vị trí tăng đến gần giới hạn 32 bit (khoảng 59000 vòng) thì báo R08.
 - **Đổi vị trí chờ:** teach P05 ở chỗ mới (Manual › Teaching hoặc `seq work here`). P05 khác 0 nên máy báo "Work position P05 changed: press ORG". ORG lấy gốc từ cảm biến, quay tới chỗ mới, đặt 0 ở đó, và trừ cùng một lượng vào P01–P05, nên các vị trí kiểm tra vẫn ở đúng chỗ cũ trên jig và master M1–M4 vẫn dùng được. Khi `home off`, ORG quay tới P05 mới rồi đặt 0 tại đó.
   - P05 của firmware trước (ví dụ 12195, tính từ gốc cảm biến) được chuyển như vậy ở lần ORG đầu tiên.
 - Vì ORG và chu trình đầu tiên luôn lấy gốc lại, lệnh servo on cũng được sửa: board gửi lại (xóa lỗi nếu driver đang lỗi, ngược lại servo on) mỗi 300 ms đến khi bật được, tối đa 3 s. Trước đây board chỉ gửi trong 40 ms đầu, nên khi driver còn báo lỗi 0x821B sau khi bật máy, chu trình hoặc ORG đầu tiên thường báo R02 "Servo on failed".
@@ -68,7 +73,9 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
   - Chu trình quay một chiều: **3,8 s** (trước đó 6,9 s với lệnh tuyệt đối). Độ cao H1–H4 giống trước khi đổi trong khoảng 0,01 mm, nên các vị trí kiểm tra không dịch chuyển.
   - Dời P05 thêm 900 đơn vị (9°) rồi ORG: P01–P04 trừ 900, offset 13095. Dời lại 35100 (−9°) rồi ORG: về đúng 12195 và 7866 / 15858 / 27666 / 35730.
   - Phát hiện khi thử: driver báo đã tới đích khi vị trí đọc về còn thiếu 9 đơn vị, rồi một lúc sau mới đúng; sau method 35, vị trí đọc về có lúc là 9 thay vì 0. Bản thử đầu đặt 0 ở cuối mỗi chu trình và đòi đúng 0 sau method 35, nên báo R04 "Position 9, not 0". Bản cuối chờ vị trí đứng đúng đích trước khi đặt 0, chấp nhận lệch tới 1° sau method 35, và chỉ đặt 0 sau khi homing bằng cảm biến.
-  - Bản cuối mới chỉ được nạp lên máy, chưa chạy chu trình nào với nó (lúc đó có người đang dùng máy).
+  - Một bản trung gian chỉ đặt 0 sau khi homing bằng cảm biến. Theo yêu cầu của bạn, bản cuối đặt 0 ở cuối mỗi chu trình, có chờ vị trí đứng đúng đích 100 ms.
+  - Bản cuối, 10 chu trình liên tiếp (chu trình đầu có homing bằng cảm biến, 7,1 s; các chu trình sau khoảng 3,8 s): lần nào `axis` cũng đọc **pos 0** sau chu trình, không lần nào phải bỏ qua việc đặt 0, không có cảnh báo lệch. ΔH ổn định 0,134–0,136 mm.
+  - Chưa chạy đủ nhiều chu trình (hàng nghìn) để chắc rằng không có lệch cộng dồn. Có thể kiểm tra: sau nhiều chu trình, đo lại chi tiết master và so với M1–M4, hoặc xem vị trí chờ có còn trùng vạch trên jig không.
 - Kết quả thử driver bên dưới vẫn đúng, giữ lại để tham khảo nếu sau này cần quay một chiều lại.
 - **Driver không tự quay vòng vị trí được** (thử trên máy ngày 2026-11-30, CL3B-EC507):
   - ESI V1.08 không có 0x607B (Position range limit), 0x60F2 (Positioning option code), hay chế độ quay vòng như P06.54 / P06.63 của servo L5N/L3N.

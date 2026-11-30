@@ -35,6 +35,7 @@
 #define SEQ_F_HOLD      (1u << 4) /*!< Both start buttons must stay pressed while the axis moves */
 #define SEQ_F_LIMITS    (1u << 5) /*!< Every height must also lie within [lim_lo, lim_hi] */
 #define SEQ_F_NO_PLC    (1u << 6) /*!< Bench test without the PLC: start from the console only */
+#define SEQ_F_NO_PRESET (1u << 7) /*!< No position-0 preset at the end of a cycle (`seq cfg preset off`) */
 
 typedef struct {
     uint16_t version;

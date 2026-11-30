@@ -109,6 +109,7 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 | `seq start\|stop\|reset` | Như các nút (start bỏ qua kiểm tra hai nút) |
 | `seq work [here\|<đơn vị>]` | Xem các điểm teach, hoặc teach P05 (vị trí làm việc) ở vị trí trục hiện tại / giá trị cho trước; sau đó bấm ORG để chỗ đó thành vị trí 0 |
 | `seq cfg homemethod <n>` | Phương pháp homing của cảm biến gốc, ghi vào 0x6098 trước mỗi lần homing (0 = giá trị của driver) |
+| `seq cfg preset on\|off` | Đặt lại ActualPos = 0 (method 35) ở vị trí chờ cuối mỗi chu trình; mặc định bật |
 | `seq master` | Đo chi tiết master, như nút Master trên trang Main (`docs/ROTARY_CYCLE_IO.md` mục 2) |
 | `seq cfg [...]` | Cài đặt và timer của chu trình (`docs/ROTARY_CYCLE_IO.md` mục 2) |
 | `seq out <hex>\|off` | Thử đầu ra khi máy đứng yên |
