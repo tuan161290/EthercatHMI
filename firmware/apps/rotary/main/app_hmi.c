@@ -35,11 +35,15 @@ static const hmi_io_ch_t s_out[16] = {
     {"P002F", "Spare"},
 };
 
-/* 0.0001 mm to "12.3456" / "-0.0012" */
+/*
+ * 0.0001 mm to "12.35" / "-0.01": the screen shows two decimals, rounded half away from zero
+ * (user, 2026-11-30). The cycle still measures and compares in 0.0001 mm, so a difference just
+ * over the tolerance can show as equal to it (0.0204 > 0.0200 reads "0.02 > 0.02").
+ */
 static void mm_text(int32_t v, char *out, size_t len)
 {
-    const int32_t a = v < 0 ? -v : v;
-    snprintf(out, len, "%s%ld.%04ld", v < 0 ? "-" : "", (long)(a / 10000), (long)(a % 10000));
+    const int32_t a = ((v < 0 ? -v : v) + 50) / 100; /* hundredths of a mm */
+    snprintf(out, len, "%s%ld.%02ld", v < 0 && a ? "-" : "", (long)(a / 100), (long)(a % 100));
 }
 
 /* The gauge's current reading (amplifier `id`), refreshed by field.c every CONFIG_ROTARY_GAUGE_POLL_MS */

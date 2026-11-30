@@ -38,9 +38,9 @@ static void status_cb(hmi_mc_status_t *o)
     snprintf(o->step, sizeof(o->step), "Press both start buttons");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
-    snprintf(o->result_detail, sizeof(o->result_detail), "\xCE\x94H 0.0263 > 0.0200 mm");
+    snprintf(o->result_detail, sizeof(o->result_detail), "\xCE\x94H 0.03 > 0.02 mm");
     snprintf(o->values_title, sizeof(o->values_title), "Heights (mm)");
-    static const char *const h[4] = {"12.3418", "12.3541", "12.3612", "12.3349"};
+    static const char *const h[4] = {"12.34", "12.35", "12.36", "12.33"};
     o->n_values = 6;
     for (int i = 0; i < 4; i++) {
         snprintf(o->values[i].name, sizeof(o->values[i].name), "H%d \xC2\xB7 P%02d%s", i + 1, i + 1,
@@ -49,12 +49,12 @@ static void status_cb(hmi_mc_status_t *o)
         o->values[i].tone = i >= 2 ? HMI_MC_TONE_BAD : HMI_MC_TONE_NORMAL;
     }
     snprintf(o->values[4].name, sizeof(o->values[4].name), "\xCE\x94H max \xE2\x88\x92 min");
-    snprintf(o->values[4].value, sizeof(o->values[4].value), "0.0263");
+    snprintf(o->values[4].value, sizeof(o->values[4].value), "0.03");
     o->values[4].tone = HMI_MC_TONE_BAD;
     snprintf(o->values[5].name, sizeof(o->values[5].name), "Tolerance");
-    snprintf(o->values[5].value, sizeof(o->values[5].value), "0.0200");
+    snprintf(o->values[5].value, sizeof(o->values[5].value), "0.02");
     snprintf(o->live.name, sizeof(o->live.name), "Gauge 00 now");
-    snprintf(o->live.value, sizeof(o->live.value), "12.3427");
+    snprintf(o->live.value, sizeof(o->live.value), "12.34");
     snprintf(o->live.unit, sizeof(o->live.unit), "mm");
     o->live.tone = HMI_MC_TONE_ACCENT;
     o->total = 412;

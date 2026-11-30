@@ -1,7 +1,7 @@
 /*
  * Main page of a registered machine (hmi_machine.h): the same layout as the mockup's "MAIN — Auto"
  * (hmi_page_main.c), filled from the machine:
- *   left:  state card (state, step, note, live reading, cycle time, progress), last result with the measured
+ *   left:  state card (state, step, note, live reading, progress), last result with the measured
  *          values, production figures (total, OK, NG, cycle time);
  *   right: Auto / Manual, Start (only if the machine allows a start from the screen, else a hint
  *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Reset counters.
@@ -24,7 +24,7 @@ typedef struct {
     lv_obj_t *root;
     lv_timer_t *poll, *live_poll;
     lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
-    lv_obj_t *state, *step, *note, *cycle, *progress;
+    lv_obj_t *state, *step, *note, *progress;
     lv_obj_t *live_box, *live_name, *live_value, *live_unit;
     lv_obj_t *res_box, *res_label, *res_detail;
     lv_obj_t *val_title;
@@ -200,12 +200,29 @@ static void show_live(const hmi_mc_status_t *st)
     }
 }
 
+/* Cycle time (Cycle time card): running, the time so far, else the last cycle. One decimal,
+ * refreshed with the live reading every LIVE_MS so it counts up evenly. */
+static void show_cycle(const hmi_mc_status_t *st)
+{
+    char t[24];
+    if (st->cycle_ms) {
+        const uint32_t ds = (st->cycle_ms + 50) / 100;
+        snprintf(t, sizeof(t), "%lu.%lu s", (unsigned long)(ds / 10), (unsigned long)(ds % 10));
+        hmi_set_text(s_ui.kpi_value[3], t);
+    } else {
+        hmi_set_text(s_ui.kpi_value[3], NONE);
+    }
+    const bool run = st->state == HMI_MC_RUNNING || st->state == HMI_MC_STOPPING;
+    hmi_set_text(s_ui.kpi_sub[3], run ? "This cycle" : "Last cycle");
+}
+
 static void live_cb(lv_timer_t *t)
 {
     (void)t;
     hmi_mc_status_t st;
     if (hmi_machine_status(&st)) {
         show_live(&st);
+        show_cycle(&st);
     }
 }
 
@@ -250,12 +267,6 @@ static void refresh(void)
     char t[64];
     show_state(&st);
     show_note(&st);
-    if (st.cycle_ms) {
-        snprintf(t, sizeof(t), "%lu.%02lu s", (unsigned long)(st.cycle_ms / 1000), (unsigned long)(st.cycle_ms % 1000 / 10));
-        hmi_set_text(s_ui.cycle, t);
-    } else {
-        hmi_set_text(s_ui.cycle, NONE);
-    }
     show_live(&st);
     const int pct = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING ? (st.progress > 100 ? 100 : st.progress) : 0;
     lv_obj_set_width(s_ui.progress, lv_pct(pct));
@@ -289,7 +300,7 @@ static void refresh(void)
         hmi_set_text(s_ui.kpi_sub[1], "Yield " NONE);
         hmi_set_text(s_ui.kpi_sub[2], "Rate " NONE);
     }
-    hmi_set_text(s_ui.kpi_value[3], lv_label_get_text(s_ui.cycle));
+    show_cycle(&st);
 
     if (s_ui.shown_mode != (int8_t)st.auto_mode) {
         s_ui.shown_mode = (int8_t)st.auto_mode;
@@ -332,7 +343,7 @@ static void state_card(lv_obj_t *col)
     /* Live reading (hmi_mc_status_t.live), hidden while the machine gives none */
     s_ui.live_box = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_flex_align(s_ui.live_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    lv_obj_set_style_pad_right(s_ui.live_box, 12, 0);
+    lv_obj_set_style_pad_right(s_ui.live_box, 4, 0);
     s_ui.live_name = hmi_label(s_ui.live_box, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_t *lv = hmi_box(s_ui.live_box, LV_FLEX_FLOW_ROW, 4);
     lv_obj_set_flex_align(lv, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
@@ -341,10 +352,6 @@ static void state_card(lv_obj_t *col)
     lv_obj_set_style_pad_bottom(s_ui.live_unit, 3, 0);
     lv_obj_set_hidden(s_ui.live_box, true);
 
-    lv_obj_t *cycle = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
-    lv_obj_set_flex_align(cycle, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    hmi_label(cycle, "Cycle", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    s_ui.cycle = hmi_label(cycle, NONE, HMI_FS_LARGE, HMI_SEMIBOLD, HMI_TEXT);
 
     s_ui.note = hmi_label(card, " ", HMI_FS_BODY, HMI_SEMIBOLD, HMI_CAUTION);
     lv_obj_set_width(s_ui.note, LV_PCT(100));
