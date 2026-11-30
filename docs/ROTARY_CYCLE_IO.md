@@ -28,11 +28,9 @@ Bốn vị trí kiểm tra là bốn điểm teach đầu tiên (**P01–P04**) 
 **Vị trí làm việc P05 "WORK / LOAD"** (2026-11-30): vị trí nạp/lấy phôi, teach ở Manual › Teaching như các điểm khác (hoặc `seq work here` / `seq work <đơn vị>` trên console).
 - Sau khi về gốc (ORG), jig đi tới P05. Mỗi chu trình (cả chu trình master) kết thúc ở P05.
 - Chưa teach P05 (machine store chỉ có P01–P04) thì máy dùng P01 như trước.
-- Máy luôn quay một chiều (P01 → P02), nên nên đặt P05 nằm sau P04 theo chiều quay, trước P01 của vòng sau. Nếu P05 nằm giữa P01 và P02, mỗi chu trình phải quay gần thêm một vòng để từ P05 tới P01.
-- Thử trên board ngày 2026-11-30 (tạm `home off`): P01 = 1152 đơn vị. Chưa có P05: ORG dừng ở 145152 (≡ 1152, tức P01). P05 = 10152 (P01 + 90°): ORG dừng ở 154152 (≡ 10152), chu trình tiếp theo kết thúc ở 226152 (≡ 10152), quay thuận suốt. Sau khi thử đã đặt P05 = 1152 (trùng P01, như trước) và bật lại `home on`: **cần teach P05 thật**.
+- Mọi lần di chuyển là lệnh tuyệt đối (xem "Di chuyển" bên dưới), nên P05 phải được teach **cùng vòng** với P01–P04. Một điểm teach khi trục đang lệch nhiều vòng (ví dụ 228195 = 6,3 vòng) làm mỗi chu trình phải quay ngược/xuôi chừng ấy vòng.
+- Thử trên board ngày 2026-11-30 (tạm `home off`): P01 = 1152 đơn vị. Chưa có P05: ORG dừng ở 145152 (≡ 1152, tức P01). P05 = 10152 (P01 + 90°): ORG dừng ở 154152 (≡ 10152), chu trình tiếp theo kết thúc ở 226152 (≡ 10152), quay thuận suốt (lúc đó còn cơ chế quay một chiều).
 
-| Bước | Việc | Điều kiện đi tiếp | Lỗi |
-|---|---|---|---|
 Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng không có nút STOP và RESET (IO list của bạn, 2026-11-30). Stop và Reset nằm trên trang Main của HMI.
 
 | Bước | Việc | Điều kiện đi tiếp | Lỗi |
@@ -49,13 +47,14 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 
 Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
 
-**Quay một chiều (jig tròn, 2026-11-30):**
-- Mọi lần di chuyển trong chu trình và ORG đều quay theo chiều P01 → P02. Từ P04, trục quay tiếp tới vị trí làm việc (và tới P01 của vòng sau) chứ không quay ngược lại.
-- Đích của mỗi lần đi = vị trí teach + một số nguyên vòng, không cộng dồn từ đích trước, nên sai số không tích lũy qua các chu trình.
-- Chỉ áp dụng khi Unit = deg có Distance/Rev, và một vòng jig phải là số nguyên đơn vị driver. Trục này: encoder 4000 xung/vòng (0x608F:1 = 4000), Pulse/Rev 36000 (0x6092:1), Distance/Rev 360°, nên một vòng = 36000 đơn vị = đúng 4000 xung (đọc qua SDO ngày 2026-11-30). Nếu tỉ số truyền cho ra số lẻ, máy quay lại cách cũ (đi tuyệt đối) và ghi cảnh báo vào log.
-- Một điểm nằm sau vị trí hiện tại chưa tới 1° thì trục lùi lại chút đó, không quay cả vòng.
-- Vị trí trục tăng một vòng mỗi chu trình. Quá 1000 vòng thì chu trình kế tiếp homing lại trước (khi `home on`). Gần giới hạn 32 bit (khoảng 59 000 vòng) thì báo **R08**, cần ORG.
-- Nút Go to ở Manual › Teaching đi tới vị trí tương đương gần nhất (chiều nào ngắn hơn đi chiều đó).
+**Di chuyển** (2026-11-30): mọi lần di chuyển trong chu trình, chu trình master và ORG là lệnh PP **tuyệt đối** tới đúng vị trí teach, kể cả Go to ở Manual › Teaching.
+- Trước đó cùng ngày có cơ chế quay một chiều cho jig tròn (đích = vị trí teach + số nguyên vòng, quay tiếp từ P04 sang P01 của vòng sau). Đã bỏ theo yêu cầu của bạn, cùng với alarm R08 và việc homing lại sau 1000 vòng.
+- Hệ quả: trục đi tới P04 rồi quay ngược về vị trí làm việc. Mọi điểm phải được teach trong cùng một vòng, nếu không trục sẽ quay nhiều vòng mỗi lần đi, và có thể quá T03 (R03).
+- Thử trên board ngày 2026-11-30 (tạm `home off`):
+  - P05 lúc đó là 228195 (được teach khi trục đang ở khoảng 6,3 vòng). ORG phải quay ngược khoảng 6 vòng ở tốc độ chu trình (khoảng 30 rpm: Jog speed high × 100 %), mất khoảng 13 s, nên báo R03 sau T03 = 10 s. Lỗi này đúng như mong đợi với lệnh tuyệt đối.
+  - Đưa trục về 1152 bằng tay, đặt P05 = 12195 (cùng góc với 228195, ở vòng đầu): ORG dừng đúng 12195. Chu trình đi thẳng về P01 = 1152, dừng đúng 1152.
+  - Chưa chạy hết một chu trình: đầu đo trả về "------" (không có giá trị) ở P01, nên báo R05. Kết nối với DL-RS1A vẫn tốt (12823 lần đọc, 0 lỗi); đầu đo không đo được, có thể ngoài dải hoặc không có gì bên dưới.
+- Kết quả thử driver bên dưới vẫn đúng, giữ lại để tham khảo nếu sau này cần quay một chiều lại.
 - **Driver không tự quay vòng vị trí được** (thử trên máy ngày 2026-11-30, CL3B-EC507):
   - ESI V1.08 không có 0x607B (Position range limit), 0x60F2 (Positioning option code), hay chế độ quay vòng như P06.54 / P06.63 của servo L5N/L3N.
   - Driver trả lời 0x607B khi đọc: ghi được 0 / 35999, đọc lại đúng. 0x60F2, 0x2654 và 0x2663 thì báo "object does not exist".
@@ -114,9 +113,8 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | R04 | Homing hỏng hoặc quá T07 |
 | R05 | Lỗi đọc độ cao: giá trị lỗi, vượt dải, "------", hoặc không có giá trị mới trong T08 |
 | R07 | PLC không trả lời (hoặc, khi PLC có heartbeat D0001, heartbeat đứng yên) quá T06 |
-| R08 | Vị trí trục gần giới hạn 32 bit sau nhiều vòng: bấm ORG (homing on) |
 
-R06 và R08 (xi lanh, cửa che) đã bỏ cùng với các IO đó.
+R06 và R08 không còn dùng (xi lanh, cửa che đã bỏ cùng với các IO đó; R08 "Position range" bỏ cùng cơ chế quay một chiều).
 
 Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lời) và P01 (PLC không trả lời).
 

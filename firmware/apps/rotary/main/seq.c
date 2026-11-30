@@ -494,7 +494,6 @@ static bool two_hand(uint16_t in)
 /* Steps                                                                                       */
 /* ------------------------------------------------------------------------------------------ */
 
-static void rotary_setup(void);
 
 static void start_cycle(bool master)
 {
@@ -517,7 +516,6 @@ static void start_cycle(bool master)
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
     }
-    rotary_setup();
     ESP_LOGI(TAG, "%s start", master ? "master cycle" : "cycle");
     go(ST_ENABLE);
 }
@@ -537,7 +535,6 @@ static void start_org(void)
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET);
     }
-    rotary_setup();
     ESP_LOGI(TAG, "ORG start");
     go(ST_ENABLE);
 }
@@ -549,92 +546,11 @@ static void org_done(void)
     go(ST_IDLE);
 }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Rotary jig: one direction only                                                              */
-/* ------------------------------------------------------------------------------------------ */
-
-/*
- * The jig is round, so every move goes the cycle's way round (user, 2026-11-30): from P04 to the
- * work position it turns on into the next turn instead of back. That needs the units of one jig turn,
- * known when the axis' Unit is deg with a Distance/Rev (Settings > Servo); otherwise moves stay
- * plain absolute ones. The position then grows by one turn per cycle: past REHOME_TURNS a cycle
- * homes first (with home on), and near the end of the drive's 32-bit range R08 asks for ORG.
- */
-#define REHOME_TURNS 1000
-
-static int64_t s_turn; /* drive units per jig turn, 0 = plain absolute moves */
-static int s_fwd = 1;  /* +1 / -1: the way P01 -> P02 goes round */
-
-static int64_t mod_turn(int64_t v)
-{
-    const int64_t r = v % s_turn;
-    return r < 0 ? r + s_turn : r;
-}
-
-/* At the start of a cycle or ORG: the jig turn and the direction from the teach points. */
-static void rotary_setup(void)
-{
-    const ecat_axis_status_t *a = axis();
-    machine_axis_cfg_t cfg;
-    machine_axis_get(a->name, &cfg);
-    s_turn = 0;
-    s_fwd = 1;
-    if (cfg.unit == MACHINE_UNIT_DEG && cfg.dist_per_rev > 0.0f) {
-        /* Every target is a teach point plus whole turns, never the last target plus a step, so
-         * nothing adds up from cycle to cycle, as long as one turn is a whole number of drive
-         * units (upr = Pulse/Rev; 360 deg per motor turn: exactly upr). A gear ratio that gives a
-         * fraction would drift a little every turn: then the moves stay plain absolute ones. */
-        const double exact = (double)upr() * 360.0 / cfg.dist_per_rev;
-        const int64_t whole = (int64_t)(exact + 0.5);
-        if (whole > 0 && (exact - (double)whole) < 1e-6 && ((double)whole - exact) < 1e-6) {
-            s_turn = whole;
-        } else {
-            ESP_LOGW(TAG, "one jig turn is %.4f drive units, not a whole number: moves go back, not round", exact);
-        }
-    }
-    if (s_turn > 0 && s_pts.n_points >= 2) {
-        int64_t d = mod_turn((int64_t)s_pts.pt[1].pos[0] - s_pts.pt[0].pos[0]);
-        s_fwd = d > s_turn / 2 ? -1 : 1; /* the shorter way from P01 to P02 is the cycle's way */
-    }
-}
-
-static bool far_from_home(void)
-{
-    const ecat_axis_status_t *a = axis();
-    const int64_t p = a ? a->position : 0;
-    return s_turn > 0 && (p < 0 ? -p : p) > REHOME_TURNS * s_turn;
-}
-
-/* Drive target for teach point position `pos`: the nearest equivalent the cycle's way round. */
-static bool target_of(int32_t pos, int32_t *out)
-{
-    const int64_t cur = axis()->position;
-    if (s_turn <= 0) {
-        *out = pos;
-        return true;
-    }
-    int64_t d = s_fwd > 0 ? mod_turn((int64_t)pos - cur) : -mod_turn(cur - (int64_t)pos);
-    const int64_t band = s_turn / 360; /* 1 degree: a point just behind is not a whole turn away */
-    if (s_fwd > 0 && d > s_turn - band) {
-        d -= s_turn;
-    } else if (s_fwd < 0 && d < -(s_turn - band)) {
-        d += s_turn;
-    }
-    const int64_t t = cur + d;
-    if (t > INT32_MAX - 2 * s_turn || t < INT32_MIN + 2 * s_turn) {
-        return false;
-    }
-    *out = (int32_t)t;
-    return true;
-}
-
-/* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. */
+/* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. A plain
+ * absolute move to the taught position (user, 2026-11-30: no more turning one way round the jig). */
 static void move_to(int pt, step_t next)
 {
-    if (!target_of(s_pts.pt[pt].pos[0], &s_target)) {
-        fail("R08", "Position range", "The axis position is near the end of its range: press ORG (homing on)", false);
-        return;
-    }
+    s_target = s_pts.pt[pt].pos[0];
     s_seen_moving = false;
     if (axis_cmd(ECAT_AXIS_MOVE_ABS, s_target, s_pts.pt[pt].speed_pct)) {
         go(next);
@@ -852,7 +768,7 @@ static void step(uint16_t in, bool plc_ok)
     }
     case ST_ENABLE:
         if (a->enabled) {
-            if ((c->flags & SEQ_F_HOME) && (s_org || !a->homed || far_from_home())) {
+            if ((c->flags & SEQ_F_HOME) && (s_org || !a->homed)) {
                 axis_simple(ECAT_AXIS_HOME);
                 go(ST_HOME);
             } else {
