@@ -21,6 +21,8 @@
 #define POLL_MS     500
 #define RIGHT_W     340
 #define VALUE_W     132
+#define FIT_ROWS    9    /* rows that fit the timers card without scrolling */
+#define ROW_FIX_H   46   /* a row of the scrolling list */
 #define TZ_STEP_MIN 15
 #define TZ_COUNT    ((MACHINE_TZ_MAX_MINUTES - MACHINE_TZ_MIN_MINUTES) / TZ_STEP_MIN + 1)
 
@@ -184,11 +186,27 @@ static void timers_card(lv_obj_t *body)
     lv_obj_t *rows = hmi_box(c, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_width(rows, LV_PCT(100));
     lv_obj_set_flex_grow(rows, 1);
+    /* Up to FIT_ROWS rows share the card's height; more (the machine's settings under the timers)
+     * keep ROW_FIX_H each and the list scrolls. */
+    const bool scroll = MACHINE_TIMER_COUNT + s_tm.n_par > FIT_ROWS;
+    if (scroll) {
+        hmi_scroll_area(rows);
+        lv_obj_set_scrollbar_mode(rows, LV_SCROLLBAR_MODE_ON); /* thin bar: there is more below */
+        lv_obj_set_style_width(rows, 4, LV_PART_SCROLLBAR);
+        lv_obj_set_style_radius(rows, 2, LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_color(rows, lv_color_black(), LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_opa(rows, LV_OPA_30, LV_PART_SCROLLBAR);
+        lv_obj_set_style_pad_right(rows, 8, 0); /* the value boxes clear of the bar */
+    }
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         const machine_timer_def_t *d = machine_timer_def(i);
         lv_obj_t *r = hmi_box(rows, LV_FLEX_FLOW_ROW, 12);
         lv_obj_set_width(r, LV_PCT(100));
-        lv_obj_set_flex_grow(r, 1);
+        if (scroll) {
+            lv_obj_set_height(r, ROW_FIX_H);
+        } else {
+            lv_obj_set_flex_grow(r, 1);
+        }
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         hmi_divider_top(r);
 
@@ -216,7 +234,11 @@ static void timers_card(lv_obj_t *body)
         const hmi_mc_param_t *p = par(i);
         lv_obj_t *r = hmi_box(rows, LV_FLEX_FLOW_ROW, 12);
         lv_obj_set_width(r, LV_PCT(100));
-        lv_obj_set_flex_grow(r, 1);
+        if (scroll) {
+            lv_obj_set_height(r, ROW_FIX_H);
+        } else {
+            lv_obj_set_flex_grow(r, 1);
+        }
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         hmi_divider_top(r);
         lv_obj_set_width(hmi_label(r, "", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT_2), 40);

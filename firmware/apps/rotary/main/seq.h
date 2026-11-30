@@ -7,6 +7,10 @@
  *        move there, wait T02, average N gauge readings
  *   -> back to P01
  *   -> max height - min height <= tolerance: OK, else NG (and optional absolute limits)
+ *   -> with a master stored and a master deviation set: every |Hn - Mn| <= deviation, else NG
+ *
+ * A master cycle (SEQ_REQ_MASTER) is the same run with a master part on the jig: its heights are
+ * stored as M1..M4 (machine store key "rot_mst") instead of being judged or counted.
  *
  * The PLC (rotary_io.h) is remote IO: E-stop, start buttons, lamps, buzzer. Core 0 only.
  */
@@ -41,6 +45,16 @@ typedef struct {
     uint8_t reserved;
 } seq_cfg_t;
 
+/* The master part's heights (key "rot_mst", apart from seq_cfg_t so a saved rot_cfg stays valid). */
+typedef struct {
+    uint16_t version;
+    uint8_t valid;         /*!< m[] holds a measured (or typed) master */
+    uint8_t reserved;
+    int32_t dev;           /*!< Largest allowed |Hn - Mn|, 0.0001 mm; 0 = no master check */
+    int32_t m[SEQ_POINTS]; /*!< Master heights at P01..P04, 0.0001 mm */
+    int64_t when;          /*!< When it was measured, Unix time (0 = typed in or clock not set) */
+} seq_master_t;
+
 typedef enum {
     SEQ_ST_NOT_READY,   /*!< A condition for a start is missing (see not_ready) */
     SEQ_ST_READY,       /*!< Waiting for the two-hand start */
@@ -69,6 +83,10 @@ typedef struct {
     bool force;              /*!< Outputs forced (HMI IO monitor or console "seq out") */
     bool org;                /*!< The running sequence is ORG (return to origin), not a measuring cycle */
     char org_why[48];        /*!< Why ORG is not possible now; "" = possible */
+    bool master_run;         /*!< The running cycle measures the master part */
+    bool m_used;             /*!< The last cycle was compared with the master */
+    uint8_t m_bad;           /*!< Of that cycle: bit n = |Hn - Mn| over the master deviation */
+    int32_t m_dev[SEQ_POINTS]; /*!< Of that cycle: Hn - Mn, 0.0001 mm */
 } seq_status_t;
 
 /** Load the settings, name the timers, start the sequence task and register the console command "seq". */
@@ -79,6 +97,9 @@ void seq_read(seq_status_t *out);
 void seq_cfg_get(seq_cfg_t *out);
 esp_err_t seq_cfg_set(const seq_cfg_t *cfg);
 
+void seq_master_get(seq_master_t *out);
+esp_err_t seq_master_set(const seq_master_t *m);
+
 typedef enum {
     SEQ_REQ_STOP,
     SEQ_REQ_RESET,
@@ -87,6 +108,7 @@ typedef enum {
     SEQ_REQ_COUNT_RESET,
     SEQ_REQ_START,        /*!< Start from the HMI (as the two start buttons): Auto and ready only */
     SEQ_REQ_ORG,          /*!< Return to origin: servo on, homing (if set), back to P01. Idle only */
+    SEQ_REQ_MASTER,       /*!< Measure the master part (a cycle that stores M1..M4): as START */
 } seq_req_t;
 
 /** A request from the HMI. @return false if refused; `why` (may be NULL) says why */

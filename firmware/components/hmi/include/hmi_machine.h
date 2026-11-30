@@ -36,6 +36,7 @@ typedef enum {
     HMI_MC_RES_NG,
     HMI_MC_RES_ERROR,
     HMI_MC_RES_ABORTED,
+    HMI_MC_RES_MASTER,  /*!< A master cycle stored the master values (no OK/NG) */
 } hmi_mc_result_t;
 
 typedef enum {
@@ -49,7 +50,7 @@ typedef enum {
 #define HMI_MC_VALUES 6
 
 typedef struct {
-    char name[16];
+    char name[24];
     char value[16];
     char unit[8];
     uint8_t tone; /*!< hmi_mc_tone_t */
@@ -80,6 +81,7 @@ typedef enum {
     HMI_MC_CMD_MANUAL,
     HMI_MC_CMD_COUNT_RESET,
     HMI_MC_CMD_ORG,      /*!< Return to origin (only if hmi_machine_t.org_text is set) */
+    HMI_MC_CMD_MASTER,   /*!< Measure the master part (only if hmi_machine_t.master_text is set) */
 } hmi_mc_cmd_t;
 
 /** A numeric setting of the machine shown on Settings > Time under the timers, stored with its Save. */
@@ -92,7 +94,7 @@ typedef struct {
     bool (*set)(double value); /*!< Store it; false if that failed */
 } hmi_mc_param_t;
 
-#define HMI_MC_PARAMS 4 /* at most, so the Time page's card still fits */
+#define HMI_MC_PARAMS 4 /* at most; with more than one the Time page's timer list scrolls */
 
 /** One IO point of the machine's IO list. */
 typedef struct {
@@ -109,6 +111,8 @@ typedef struct {
     const char *start_hint;  /*!< Shown instead of the Start button, e.g. "Press both start buttons" */
     /** Main shows an ORG button (return to origin) that asks with this text first; NULL = no button */
     const char *org_text;
+    /** Main shows a Master button (measure the master part) that asks with this text first; NULL = no button */
+    const char *master_text;
 
     /* ---- Manual ---- */
     bool no_actuators;       /*!< Hide the Actuators pill */

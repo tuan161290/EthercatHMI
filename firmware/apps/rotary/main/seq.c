@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "esp_attr.h"
 #include "esp_console.h"
 #include "esp_log.h"
@@ -25,6 +26,7 @@
 #include "field.h"
 #include "hmi.h"
 #include "machine_alarm.h"
+#include "machine_clock.h"
 #include "machine_params.h"
 #include "machine_store.h"
 #include "rotary_io.h"
@@ -35,7 +37,9 @@ static const char *TAG = "seq";
 #define SEQ_PRIO        3
 #define CFG_KEY         "rot_cfg"
 #define CNT_KEY         "rot_cnt"
+#define MST_KEY         "rot_mst"
 #define CFG_VERSION     1
+#define MST_VERSION     1
 #define CNT_SAVE_EVERY  10      /* cycles between two saves of the counters */
 #define DEFAULT_UPR     10000u  /* units per revolution when the drive reports none (as hmi_axis.c) */
 #define ENABLE_TIMEOUT_MS 3000
@@ -85,13 +89,15 @@ typedef struct {
 } counters_t;
 
 /* Console requests */
-static volatile bool s_req_start, s_req_stop, s_req_reset, s_req_org;
+static volatile bool s_req_start, s_req_stop, s_req_reset, s_req_org, s_req_master;
 static bool s_org; /* the running sequence is ORG: no measuring, no result, no counting */
+static bool s_master_run; /* the running cycle measures the master part: stored, not judged */
 static volatile int32_t s_force_out = -1; /* "seq out": output word while idle, -1 = off */
 static volatile bool s_auto = true;       /* Auto: two-hand start; Manual: no start, HMI motion allowed */
 
 static SemaphoreHandle_t s_lock;
 static seq_cfg_t s_cfg;
+static seq_master_t s_master;  /* under s_lock */
 static EXT_RAM_BSS_ATTR seq_status_t s_pub;      /* what seq_read() returns */
 static EXT_RAM_BSS_ATTR ecat_axes_status_t s_axes;
 static EXT_RAM_BSS_ATTR field_status_t s_field;
@@ -160,6 +166,42 @@ esp_err_t seq_cfg_set(const seq_cfg_t *cfg)
     s_cfg = c;
     xSemaphoreGive(s_lock);
     return machine_store_save(CFG_KEY, &c, sizeof c);
+}
+
+void seq_master_get(seq_master_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_master;
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t seq_master_set(const seq_master_t *m)
+{
+    seq_master_t c = *m;
+    c.version = MST_VERSION;
+    c.valid = c.valid ? 1 : 0;
+    c.dev = c.dev < 0 ? 0 : c.dev;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_master = c;
+    xSemaphoreGive(s_lock);
+    return machine_store_save(MST_KEY, &c, sizeof c);
+}
+
+/* The master check is on: a deviation is set. Without a stored master a cycle cannot start. */
+static bool master_on(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool on = s_master.dev > 0;
+    xSemaphoreGive(s_lock);
+    return on;
+}
+
+static bool master_valid(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool v = s_master.valid;
+    xSemaphoreGive(s_lock);
+    return v;
 }
 
 static void counters_save(void)
@@ -287,9 +329,10 @@ static void fail(const char *code, const char *title, const char *cause, bool qu
     raise_alarm(code, title, cause);
     axis_simple(quick ? ECAT_AXIS_QUICK_STOP : ECAT_AXIS_STOP);
     if (!s_org) {
-        set_result(RIO_RESULT_ERROR);
+        set_result(RIO_RESULT_ERROR); /* a master cycle stores nothing */
     }
     s_org = false;
+    s_master_run = false;
     go(ST_ALARM);
 }
 
@@ -335,6 +378,8 @@ static uint16_t inputs(const seq_cfg_t *c)
 }
 
 /* @return NULL when a cycle may start, else why not */
+static const char s_no_master[] = "No master: measure the master part";
+
 static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
 {
     if (!s_auto) {
@@ -367,6 +412,9 @@ static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     }
     if ((c->flags & SEQ_F_HOME) && !a->homed && !a->home_method_valid) {
         return "Homing method not set in the drive";
+    }
+    if (master_on() && !master_valid()) {
+        return s_no_master; /* the only reason a master cycle may still start */
     }
     return NULL;
 }
@@ -448,26 +496,29 @@ static bool two_hand(uint16_t in)
 
 static void rotary_setup(void);
 
-static void start_cycle(void)
+static void start_cycle(bool master)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memset(s_pub.h_valid, 0, sizeof s_pub.h_valid);
     s_pub.diff = 0;
     s_pub.result = RIO_RESULT_RUNNING;
     s_pub.point = 0;
+    s_pub.m_used = false;
+    s_pub.m_bad = 0;
     xSemaphoreGive(s_lock);
     s_cycle_t0 = now_us();
     s_point = 0;
     s_buzz_until = 0;
     s_force_out = -1;
     s_org = false;
+    s_master_run = master;
     s_req_stop = false; /* a Stop pressed while idle must not end this cycle */
     const ecat_axis_status_t *a = axis();
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
     }
     rotary_setup();
-    ESP_LOGI(TAG, "cycle start");
+    ESP_LOGI(TAG, "%s start", master ? "master cycle" : "cycle");
     go(ST_ENABLE);
 }
 
@@ -477,6 +528,7 @@ static void start_org(void)
     s_cycle_t0 = now_us();
     s_force_out = -1;
     s_org = true;
+    s_master_run = false;
     s_req_stop = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_pub.point = 0;
@@ -641,7 +693,21 @@ static void evaluate(void)
         }
     }
     const int32_t diff = hmax - hmin;
-    const bool ok = diff <= s_cfg.tol && in_limits;
+    /* Master: each height against the master part's height at the same position (user, 2026-11-30) */
+    const seq_master_t m = s_master;
+    uint8_t m_bad = 0;
+    s_pub.m_used = m.dev > 0 && m.valid;
+    if (s_pub.m_used) {
+        for (int i = 0; i < SEQ_POINTS; i++) {
+            const int32_t d = s_pub.h[i] - m.m[i];
+            s_pub.m_dev[i] = d;
+            if (d > m.dev || d < -m.dev) {
+                m_bad |= (uint8_t)(1u << i);
+            }
+        }
+    }
+    s_pub.m_bad = m_bad;
+    const bool ok = diff <= s_cfg.tol && in_limits && m_bad == 0;
     s_pub.diff = diff;
     s_pub.result = ok ? RIO_RESULT_OK : RIO_RESULT_NG;
     s_pub.cycle_ms = (uint32_t)((now_us() - s_cycle_t0) / 1000);
@@ -655,12 +721,34 @@ static void evaluate(void)
     if (!ok) {
         s_buzz_until = now_us() + (int64_t)machine_timer_ms(T_BUZZER) * 1000;
     }
-    ESP_LOGI(TAG, "cycle %s: max-min %ld.%04ld mm (tolerance %ld.%04ld)%s, %lu ms", ok ? "OK" : "NG",
+    ESP_LOGI(TAG, "cycle %s: max-min %ld.%04ld mm (tolerance %ld.%04ld)%s%s, %lu ms", ok ? "OK" : "NG",
              (long)(diff / 10000), (long)(diff % 10000), (long)(s_cfg.tol / 10000), (long)(s_cfg.tol % 10000),
-             in_limits ? "" : ", a height outside the limits", (unsigned long)s_pub.cycle_ms);
+             in_limits ? "" : ", a height outside the limits", m_bad ? ", off the master" : "",
+             (unsigned long)s_pub.cycle_ms);
     if (++s_unsaved >= CNT_SAVE_EVERY) {
         counters_save();
     }
+}
+
+/* The end of a master cycle: its heights become M1..M4. No result OK/NG, nothing counted. */
+static void store_master(void)
+{
+    seq_master_t m;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    m = s_master;
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        m.m[i] = s_pub.h[i];
+    }
+    s_pub.diff = 0;
+    s_pub.result = RIO_RESULT_MASTER;
+    s_pub.cycle_ms = (uint32_t)((now_us() - s_cycle_t0) / 1000);
+    xSemaphoreGive(s_lock);
+    m.valid = 1;
+    m.when = machine_clock_valid() ? (int64_t)time(NULL) : 0;
+    (void)seq_master_set(&m); /* in use at once; in OP the machine store may write it a little later */
+    s_master_run = false;
+    ESP_LOGI(TAG, "master stored: %ld %ld %ld %ld (0.0001 mm)", (long)m.m[0], (long)m.m[1], (long)m.m[2],
+             (long)m.m[3]);
 }
 
 /* After servo on and homing: a cycle goes to its first check position, ORG back to P01 (or ends
@@ -708,10 +796,11 @@ static void step(uint16_t in, bool plc_ok)
             s_req_stop = false;
             axis_simple(ECAT_AXIS_STOP);
             if (!s_org) {
-                set_result(RIO_RESULT_ABORTED);
+                set_result(RIO_RESULT_ABORTED); /* a master cycle stores nothing */
             }
-            ESP_LOGW(TAG, "%s stopped by the operator", s_org ? "ORG" : "cycle");
+            ESP_LOGW(TAG, "%s stopped by the operator", s_org ? "ORG" : s_master_run ? "master cycle" : "cycle");
             s_org = false;
+            s_master_run = false;
             go(ST_STOP);
             return;
         }
@@ -732,7 +821,16 @@ static void step(uint16_t in, bool plc_ok)
             if (why) {
                 ESP_LOGW(TAG, "start refused: %s", why);
             } else {
-                start_cycle();
+                start_cycle(false);
+            }
+        } else if (s_req_master) {
+            s_req_master = false;
+            hmi_screen_wake();
+            const char *why = not_ready(c, in, plc_ok);
+            if (why && why != s_no_master) {
+                ESP_LOGW(TAG, "master cycle refused: %s", why);
+            } else {
+                start_cycle(true);
             }
         } else if (s_req_org) {
             s_req_org = false;
@@ -820,6 +918,9 @@ static void step(uint16_t in, bool plc_ok)
         if (move_state() == 1) {
             if (s_org) {
                 org_done();
+            } else if (s_master_run) {
+                store_master();
+                go(ST_IDLE);
             } else {
                 evaluate();
                 go(ST_IDLE);
@@ -933,6 +1034,7 @@ static void seq_task(void *arg)
         s_pub.auto_mode = s_auto;
         s_pub.force = s_force_out >= 0 && s_step == ST_IDLE;
         s_pub.org = s_org;
+        s_pub.master_run = s_master_run;
         const char *org_why = s_step == ST_IDLE ? org_not_ready(&c, in, plc_ok) : "A cycle is running";
         if (s_step == ST_ALARM) {
             org_why = "Reset the alarm first";
@@ -989,6 +1091,7 @@ static const char *result_text(uint8_t r)
     case RIO_RESULT_NG: return "NG";
     case RIO_RESULT_ERROR: return "ERROR";
     case RIO_RESULT_ABORTED: return "ABORTED";
+    case RIO_RESULT_MASTER: return "MASTER stored";
     case RIO_RESULT_RUNNING: return "running";
     }
     return "?";
@@ -1005,6 +1108,31 @@ static void print_cfg(const seq_cfg_t *c)
         printf("\n");
     } else {
         printf("limits off\n");
+    }
+    seq_master_t m;
+    seq_master_get(&m);
+    if (m.dev > 0) {
+        print_mm("master deviation (plus or minus) ", m.dev);
+        printf("\n");
+    } else {
+        printf("master check off\n");
+    }
+    if (m.valid) {
+        for (int i = 0; i < SEQ_POINTS; i++) {
+            char l[16];
+            snprintf(l, sizeof l, "%sM%d ", i ? ", " : "master ", i + 1);
+            print_mm(l, m.m[i]);
+        }
+        if (m.when) {
+            const time_t t = (time_t)m.when;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            printf(" (measured %04d-%02d-%02d %02d:%02d)", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+                   tm.tm_min);
+        }
+        printf("\n");
+    } else {
+        printf("no master stored\n");
     }
     printf("home %s, hold buttons %s, PLC %s\n", c->flags & SEQ_F_HOME ? "on" : "off",
            c->flags & SEQ_F_HOLD ? "on" : "off", c->flags & SEQ_F_NO_PLC ? "off (bench test)" : "on");
@@ -1065,7 +1193,35 @@ static int cmd_cfg(int argc, char **argv)
             goto save;
         }
     }
+    if (strcmp(k, "master") == 0) {
+        seq_master_t m;
+        seq_master_get(&m);
+        if (strcmp(v, "off") == 0) {
+            m.dev = 0;
+        } else if (strcmp(v, "clear") == 0) {
+            m.valid = 0;
+            memset(m.m, 0, sizeof m.m);
+            m.when = 0;
+        } else if (strcmp(v, "set") == 0 && argc >= 4 + SEQ_POINTS) {
+            for (int i = 0; i < SEQ_POINTS; i++) {
+                if (!parse_mm(argv[4 + i], &m.m[i])) {
+                    goto usage;
+                }
+            }
+            m.valid = 1;
+            m.when = 0;
+        } else if (!(parse_mm(v, &m.dev) && m.dev > 0)) {
+            goto usage;
+        }
+        if (seq_master_set(&m) != ESP_OK) {
+            printf("saved in RAM; the machine store will write it later\n");
+        }
+        print_cfg(&c);
+        return 0;
+    }
+usage:
     printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
+           "seq cfg master <deviation mm>|off | master set <M1> <M2> <M3> <M4> (mm) | master clear\n"
            "seq cfg home|hold|plc on|off\n");
     return 1;
 save:
@@ -1101,6 +1257,12 @@ static int cmd_seq(int argc, char **argv)
         printf("%s\n", ok ? "ORG requested" : why);
         return ok ? 0 : 1;
     }
+    if (argc >= 2 && strcmp(argv[1], "master") == 0) {
+        char why[64] = "";
+        bool ok = seq_request(SEQ_REQ_MASTER, why, sizeof why);
+        printf("%s\n", ok ? "master cycle requested: P01-P04 of the part on the jig become M1-M4" : why);
+        return ok ? 0 : 1;
+    }
     if (argc >= 3 && strcmp(argv[1], "mode") == 0) {
         char why[64] = "";
         bool ok = seq_request(strcmp(argv[2], "manual") == 0 ? SEQ_REQ_MANUAL : SEQ_REQ_AUTO, why, sizeof why);
@@ -1129,6 +1291,7 @@ static int cmd_seq(int argc, char **argv)
         printf("seq                  state, last result, IO\n"
                "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
                "seq org              return to origin (as ORG on the Main page)\n"
+               "seq master           measure the master part (as Master on the Main page)\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
@@ -1154,6 +1317,10 @@ static int cmd_seq(int argc, char **argv)
         snprintf(l, sizeof l, "  H%d ", i + 1);
         if (s.h_valid[i]) {
             print_mm(l, s.h[i]);
+            if (s.m_used) {
+                print_mm(", minus master ", s.m_dev[i]);
+                printf("%s", (s.m_bad >> i) & 1 ? " (over)" : "");
+            }
             printf("\n");
         } else {
             printf("%s-\n", l);
@@ -1207,21 +1374,27 @@ bool seq_request(seq_req_t req, char *why, size_t why_len)
         xSemaphoreGive(s_lock);
         counters_save();
         return true;
-    case SEQ_REQ_START: {
+    case SEQ_REQ_START:
+    case SEQ_REQ_MASTER: {
         uint8_t st;
         char nr[sizeof s_pub.not_ready];
         xSemaphoreTake(s_lock, portMAX_DELAY);
         st = s_pub.state;
         strlcpy(nr, s_pub.not_ready, sizeof nr);
         xSemaphoreGive(s_lock);
+        /* A master cycle is what "No master" asks for */
+        const bool no_master_only = req == SEQ_REQ_MASTER && strcmp(nr, s_no_master) == 0;
         if (!s_auto) {
             set_why(why, why_len, "Switch to Auto first.");
         } else if (st == SEQ_ST_RUNNING || st == SEQ_ST_STOPPING) {
             set_why(why, why_len, "A cycle is running.");
         } else if (st == SEQ_ST_ALARM) {
             set_why(why, why_len, "Reset the alarm first.");
-        } else if (st == SEQ_ST_NOT_READY) {
+        } else if (st == SEQ_ST_NOT_READY && !no_master_only) {
             set_why(why, why_len, nr[0] ? nr : "The machine is not ready.");
+        } else if (req == SEQ_REQ_MASTER) {
+            s_req_master = true; /* checked again by the task */
+            return true;
         } else {
             s_req_start = true; /* as the two start buttons; checked again by the task */
             return true;
@@ -1281,6 +1454,13 @@ void seq_start(void)
     if (machine_store_load(CFG_KEY, &c, sizeof c) == ESP_OK && c.version == CFG_VERSION) {
         s_cfg = c;
         s_cfg.flags &= (uint8_t)~SEQ_F_OLD_MASK;
+    }
+    seq_master_t m;
+    if (machine_store_load(MST_KEY, &m, sizeof m) == ESP_OK && m.version == MST_VERSION) {
+        s_master = m;
+    } else {
+        memset(&s_master, 0, sizeof s_master); /* no master, check off: cycles as before */
+        s_master.version = MST_VERSION;
     }
     counters_t n;
     if (machine_store_load(CNT_KEY, &n, sizeof n) == ESP_OK && n.version == 1) {

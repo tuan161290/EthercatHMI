@@ -39,7 +39,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | 5. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
 | — | Lặp lại bước 3–5 cho P01, P02, P03, P04 | | |
 | 6. Về P01 | PP về P01 | | |
-| 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, và nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên]. Ngược lại là **NG** | → bước 0 | — |
+| 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên], và nếu bật so sánh master thì mọi \|Hn − Mn\| ≤ sai lệch master. Ngược lại là **NG** | → bước 0 | — |
 
 Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
 
@@ -60,10 +60,11 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
   - Ghi thẳng 0x6064 hoặc 0x5011 (ESI ghi là chỉ đọc): driver trả abort 0x08000022 "không ghi được ở trạng thái thiết bị hiện tại", cả khi servo tắt lẫn khi servo bật.
   - **Homing method 35** (lấy vị trí hiện tại làm gốc): chạy được, trục không quay, 0x6064 về **0**. Nhưng driver **bỏ qua Home offset 0x607C**: đặt 0x607C = 13725 thì vị trí vẫn về 0, không về 13725. Vậy chỉ "preset" về 0 được.
   - Muốn preset về 0 mà các điểm teach vẫn đúng, trục phải đứng ở đúng một bội số của một vòng so với gốc cũ. Lần thử này đã khôi phục gốc theo cách đó: đưa trục tới vị trí thỏa điều kiện rồi chạy method 35. Gốc mới lệch gốc cũ 9 đơn vị (0,09°).
-  - Thử preset lặp lại (2026-11-30): quay tiếp đúng 1 vòng tới 36000 ở 120 rpm rồi chạy method 35, 4 lần liền. Lần nào trước preset 0x6064 cũng đúng 36000, sau preset là 0. Xong trong dưới 150 ms, trục không xê dịch, không báo lỗi, lệnh PP kế tiếp chạy bình thường. Vì preset ở đúng bội số một vòng và trục dừng không lệch, gốc giữ nguyên. Nhưng trước đó từng có lần trục dừng lệch 1 xung (9 đơn vị). Preset ở lúc lệch như vậy sẽ nhét phần lệch vào gốc, và sai số cộng dồn qua các lần. Nếu dùng, chỉ nên preset khi vị trí thực đúng bằng đích.  - **Bàn thử chưa có cảm biến gốc:** homing method 19 quay hơn 22 vòng mà không gặp công tắc, bit Home switch trong 0x60FD không lần nào bật, nên phải dừng tay. Khi `home on`, homing của chu trình đầu sau khi bật máy và của ORG sẽ báo R04 sau T07. Trên máy thật cần cảm biến gốc. Khi driver mất điện, vị trí của encoder tương đối bắt đầu lại từ chỗ trục đang đứng, nên không có gốc thì các điểm teach mất ý nghĩa.
+  - Thử preset lặp lại (2026-11-30): quay tiếp đúng 1 vòng tới 36000 ở 120 rpm rồi chạy method 35, 4 lần liền. Lần nào trước preset 0x6064 cũng đúng 36000, sau preset là 0. Xong trong dưới 150 ms, trục không xê dịch, không báo lỗi, lệnh PP kế tiếp chạy bình thường. Vì preset ở đúng bội số một vòng và trục dừng không lệch, gốc giữ nguyên. Nhưng trước đó từng có lần trục dừng lệch 1 xung (9 đơn vị). Preset ở lúc lệch như vậy sẽ nhét phần lệch vào gốc, và sai số cộng dồn qua các lần. Nếu dùng, chỉ nên preset khi vị trí thực đúng bằng đích.
+- **Bàn thử chưa có cảm biến gốc:** homing method 19 quay hơn 22 vòng mà không gặp công tắc, bit Home switch trong 0x60FD không lần nào bật, nên phải dừng tay. Khi `home on`, homing của chu trình đầu sau khi bật máy và của ORG sẽ báo R04 sau T07. Trên máy thật cần cảm biến gốc. Khi driver mất điện, vị trí của encoder tương đối bắt đầu lại từ chỗ trục đang đứng, nên không có gốc thì các điểm teach mất ý nghĩa.
 - **Chưa chạy trên trục thật.**
 
-**Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
+**Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Sau một chu trình master thì không đèn nào sáng. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
 
 **Dừng:**
 - Nút Stop trên trang Main hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, kết quả ABORTED, về bước 0.
@@ -75,6 +76,23 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - Cần PLC trả lời, EMG đã nhả, EtherCAT ở OP, có trục; nếu `home on` thì driver phải có phương pháp homing. Không cần đầu đo.
 - Trong lúc chạy, Main hiện "ORG · Homing" hoặc "ORG · Back to P01", đèn BUSY sáng. Stop và EMG dừng ORG như dừng một chu trình. Lỗi trong lúc chạy ORG báo cùng các alarm R02/R04 như chu trình.
 - **Chưa chạy trên trục thật.**
+
+**So sánh với master** (2026-11-30):
+- Mục đích: ngoài ΔH, mỗi độ cao Hn còn được so với độ cao Mn của **chi tiết master** đo ở cùng vị trí Pn. Lệch quá nhiều so với master thì NG. Cách này cũng bù được độ không phẳng riêng của jig ở từng vị trí.
+- **Đo master:** đặt chi tiết master lên jig, bấm **Master** trên trang Main (hàng dưới cùng, cạnh Counters 0) rồi xác nhận, hoặc `seq master`. Máy chạy như một chu trình (P01 → P04 → về P01) và lưu H1–H4 thành M1–M4 (machine store, khóa `rot_mst`, giữ qua reset). Không đánh giá OK/NG, không cộng bộ đếm, đèn OK/NG và còi không bật. Trang Main hiện "Master · P0n · …" trong lúc chạy, kết quả cuối là "Master", thẻ độ cao đổi tên thành M1–M4.
+- Điều kiện chạy như START: ở Auto, máy Ready. Riêng lý do "No master: measure the master part" thì vẫn cho chạy master.
+- Dừng (Stop, EMG) hoặc có alarm giữa chừng thì không lưu gì, master cũ giữ nguyên.
+- **Sai lệch master** (Settings › Time, dòng "Master deviation ± (0 = off)", hoặc `seq cfg master <mm>`): 0 là tắt so sánh, như trước. Khác 0 thì mỗi chu trình NG khi có một \|Hn − Mn\| lớn hơn giá trị này.
+- Khi đã bật sai lệch mà chưa có master, máy báo Not ready "No master: measure the master part" và không cho start.
+- Trên trang Main khi so sánh đang bật: tiêu đề thẻ là "Heights, vs master (mm)", dòng chữ nhỏ của mỗi thẻ ghi độ lệch so với master ("H3 max · +0.06"), thẻ đỏ khi lệch quá. Thẻ thứ sáu là "Tol. · master" với dung sai ΔH và ± sai lệch master. Dòng dưới kết quả NG cho biết vị trí lệch, ví dụ "P03 -0.10 mm vs master (±0.05)".
+- Console `seq` in thêm "minus master" (Hn − Mn) cho mỗi Hn, có "(over)" khi lệch quá. `seq cfg` in M1–M4 và giờ đo.
+- Thử trên board ngày 2026-11-30 (không có chi tiết, đầu đo đọc cố định −15,4000 mm, tạm `home off` vì bàn thử chưa có cảm biến gốc):
+  - Bật sai lệch 0,05 mm khi chưa có master: Not ready "No master: measure the master part".
+  - `seq master`: lưu M1–M4 = −15,4000, kết quả MASTER, bộ đếm không đổi.
+  - Chu trình kế tiếp: OK, các Hn − Mn = 0.
+  - Đặt tay M3 = −15,3000 (`seq cfg master set`): chu trình NG "off the master", H3 lệch −0,1000 (over), đèn NG sáng. Trang Main hiện đúng như mô tả ở trên.
+  - Master còn nguyên sau khi reset board. `seq stop` giữa chu trình master: kết quả ABORTED, master không đổi.
+  - Sau khi thử đã xóa master, tắt so sánh (`seq cfg master clear`, `seq cfg master off`) và bật lại `home on`.
 
 **Alarm:**
 - Trục dừng (quick stop với R01 và R07), kết quả ERROR.
@@ -109,11 +127,14 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | T07 | Thời gian tối đa homing | 30000 ms | 1000–60000 |
 | T08 | Thời gian tối đa chờ một lần đọc mới | 2000 ms | 200–10000 |
 
-**Cài đặt** (console `seq cfg`, lưu trong machine store; trên HMI mới chỉ có "Readings averaged", ở Settings › Time):
+**Cài đặt** (console `seq cfg`, lưu trong machine store; trên HMI có "Readings averaged", "Tolerance (max − min)" và "Master deviation ± (0 = off)" ở Settings › Time, dưới T08; danh sách cuộn khi không đủ chỗ):
 
 | Lệnh | Mặc định | Ý nghĩa |
 |---|---|---|
-| `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết |
+| `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết. Cũng đặt được trên Settings › Time |
+| `seq cfg master <mm>` / `off` | off | Sai lệch tối đa \|Hn − Mn\| so với master. Cũng đặt được trên Settings › Time (0 = off) |
+| `seq cfg master set <M1> <M2> <M3> <M4>` | — | Nhập tay độ cao master (mm), thay cho đo master |
+| `seq cfg master clear` | — | Xóa master đã lưu |
 | `seq cfg limits <dưới> <trên>` / `off` | off | Giới hạn tuyệt đối cho từng Hn |
 | `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí. Cũng đặt được trên Settings › Time, dòng "Readings averaged" dưới T08, lưu bằng nút Save |
 | `seq cfg gauge <id>` | 00 | ID amplifier trên DL-RS1A |
@@ -193,7 +214,7 @@ Mỗi lần trao đổi (mặc định 50 ms) ở 115200 bit/s: FC03 3 register 
 |---|---|---|
 | 10 | D0010 | Word đầu ra (giống coil) |
 | 11 | D0011 | Heartbeat board, dùng cho watchdog ở mục 5 |
-| 12 | D0012 | Kết quả: 0 chưa có, 1 OK, 2 NG, 3 lỗi, 4 bị dừng, 10 đang chạy |
+| 12 | D0012 | Kết quả: 0 chưa có, 1 OK, 2 NG, 3 lỗi, 4 bị dừng, 5 đã lưu master, 10 đang chạy |
 | 13 | D0013 | ΔH của chu trình cuối, µm (có dấu, giới hạn ±32767) |
 | 14 | D0014 | Số chu trình (16 bit thấp) |
 

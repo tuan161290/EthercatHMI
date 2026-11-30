@@ -38,21 +38,23 @@ static void status_cb(hmi_mc_status_t *o)
     snprintf(o->step, sizeof(o->step), "Press START or both start buttons");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
-    snprintf(o->result_detail, sizeof(o->result_detail), "\xCE\x94H 0.03 > 0.02 mm");
-    snprintf(o->values_title, sizeof(o->values_title), "Heights (mm)");
-    static const char *const h[4] = {"12.34", "12.35", "12.36", "12.33"};
+    snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm vs master (\xC2\xB1" "0.05)");
+    snprintf(o->values_title, sizeof(o->values_title), "Heights, vs master (mm)");
+    static const char *const h[4] = {"-15.41", "-15.40", "-15.36", "-15.41"};
+    static const char *const dev[4] = {"+0.01", "+0.02", "+0.06", "-0.01"};
     o->n_values = 6;
     for (int i = 0; i < 4; i++) {
-        snprintf(o->values[i].name, sizeof(o->values[i].name), "H%d \xC2\xB7 P%02d%s", i + 1, i + 1,
-                 i == 2 ? " max" : i == 3 ? " min" : "");
+        snprintf(o->values[i].name, sizeof(o->values[i].name), "H%d%s \xC2\xB7 %s", i + 1,
+                 i == 2 ? " max" : i == 0 ? " min" : "", dev[i]);
         snprintf(o->values[i].value, sizeof(o->values[i].value), "%s", h[i]);
-        o->values[i].tone = i >= 2 ? HMI_MC_TONE_BAD : HMI_MC_TONE_NORMAL;
+        o->values[i].tone = i == 2 ? HMI_MC_TONE_BAD : i == 0 ? HMI_MC_TONE_ACCENT : HMI_MC_TONE_NORMAL;
     }
     snprintf(o->values[4].name, sizeof(o->values[4].name), "\xCE\x94H max \xE2\x88\x92 min");
-    snprintf(o->values[4].value, sizeof(o->values[4].value), "0.03");
-    o->values[4].tone = HMI_MC_TONE_BAD;
-    snprintf(o->values[5].name, sizeof(o->values[5].name), "Tolerance");
-    snprintf(o->values[5].value, sizeof(o->values[5].value), "0.02");
+    snprintf(o->values[4].value, sizeof(o->values[4].value), "0.02");
+    o->values[4].tone = HMI_MC_TONE_GOOD;
+    snprintf(o->values[5].name, sizeof(o->values[5].name), "Tol. \xC2\xB7 master");
+    snprintf(o->values[5].value, sizeof(o->values[5].value), "0.03");
+    snprintf(o->values[5].unit, sizeof(o->values[5].unit), "\xC2\xB1" "0.05");
     snprintf(o->live.name, sizeof(o->live.name), "Gauge 00 now");
     snprintf(o->live.value, sizeof(o->live.value), "12.34");
     snprintf(o->live.unit, sizeof(o->live.unit), "mm");
@@ -86,21 +88,45 @@ static bool io_force_cb(bool on, uint32_t out, char *why, size_t len)
     return false;
 }
 
-static double s_samples = 3;
+static double s_par[3] = {3, 0.03, 0.05};
 
 static double samples_get(void)
 {
-    return s_samples;
+    return s_par[0];
 }
 
 static bool samples_set(double v)
 {
-    s_samples = v;
+    s_par[0] = v;
+    return true;
+}
+
+static double tol_get(void)
+{
+    return s_par[1];
+}
+
+static bool tol_set(double v)
+{
+    s_par[1] = v;
+    return true;
+}
+
+static double mdev_get(void)
+{
+    return s_par[2];
+}
+
+static bool mdev_set(double v)
+{
+    s_par[2] = v;
     return true;
 }
 
 static const hmi_mc_param_t s_params[] = {
     {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
+    {"Tolerance (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, tol_get, tol_set},
+    {"Master deviation \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mdev_get, mdev_set},
 };
 
 static const hmi_machine_t s_machine = {
@@ -110,6 +136,10 @@ static const hmi_machine_t s_machine = {
     .start_hint = "Start: press both start buttons on the machine",
     .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
                 "P01 (load position). Nothing is measured.",
+    .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
+                   "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
+                   "when a height differs from its master by more than the master deviation "
+                   "(Settings \xE2\x80\xBA Time).",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
@@ -117,7 +147,7 @@ static const hmi_machine_t s_machine = {
     .n_points = 4,
     .point_names = s_point_names,
     .teach_endless = true,
-    .n_params = 1,
+    .n_params = sizeof(s_params) / sizeof(s_params[0]),
     .params = s_params,
     .io_source = "PLC XBM-DN32S",
     .n_in = 16,

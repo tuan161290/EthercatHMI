@@ -5,6 +5,7 @@
 
 #include "app_hmi.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "field.h"
@@ -44,6 +45,24 @@ static void mm_text(int32_t v, char *out, size_t len)
 {
     const int32_t a = ((v < 0 ? -v : v) + 50) / 100; /* hundredths of a mm */
     snprintf(out, len, "%s%ld.%02ld", v < 0 && a ? "-" : "", (long)(a / 100), (long)(a % 100));
+}
+
+/* snprintf for screen texts that may be cut to their field (no format-truncation warning) */
+static void fit(char *out, size_t len, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void fit(char *out, size_t len, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(out, len, fmt, ap);
+    va_end(ap);
+}
+
+/* As mm_text with the sign always shown: a difference to the master, "+0.01" / "-0.06" */
+static void sdev_text(int32_t v, char *out, size_t len)
+{
+    char t[16];
+    mm_text(v, t, sizeof(t));
+    fit(out, len, "%s%s", t[0] == '-' ? "" : "+", t);
 }
 
 /* The gauge's current reading (amplifier `id`), refreshed by field.c every CONFIG_ROTARY_GAUGE_POLL_MS */
@@ -96,6 +115,8 @@ static void status_cb(hmi_mc_status_t *o)
     case SEQ_ST_RUNNING:
         if (s.org) {
             snprintf(o->step, sizeof(o->step), "ORG \xC2\xB7 %s", s.step);
+        } else if (s.master_run) {
+            snprintf(o->step, sizeof(o->step), "Master \xC2\xB7 P%02u \xC2\xB7 %s", s.point + 1, s.step);
         } else {
             snprintf(o->step, sizeof(o->step), "P%02u \xC2\xB7 %s", s.point + 1, s.step);
         }
@@ -123,15 +144,59 @@ static void status_cb(hmi_mc_status_t *o)
         break;
     }
 
+    seq_master_t m;
+    seq_master_get(&m);
+    const bool m_on = m.dev > 0;
+
+    /* Each height minus the master's at its position: of the finished cycle as judged, else live */
+    const bool done = s.result == RIO_RESULT_OK || s.result == RIO_RESULT_NG;
+    bool m_show = false;
+    uint8_t m_bad = 0;
+    int32_t m_dev[SEQ_POINTS] = {0};
+    if (done && s.m_used) {
+        m_show = true;
+        m_bad = s.m_bad;
+        memcpy(m_dev, s.m_dev, sizeof(m_dev));
+    } else if (!done && m_on && m.valid && !s.master_run && s.result != RIO_RESULT_MASTER) {
+        m_show = true;
+        for (int i = 0; i < SEQ_POINTS; i++) {
+            m_dev[i] = s.h[i] - m.m[i];
+            if (s.h_valid[i] && (m_dev[i] > m.dev || m_dev[i] < -m.dev)) {
+                m_bad |= (uint8_t)(1u << i);
+            }
+        }
+    }
+
     char a[16], b[16];
     switch (s.result) {
     case RIO_RESULT_OK:
-    case RIO_RESULT_NG:
+    case RIO_RESULT_NG: {
         o->result = s.result == RIO_RESULT_OK ? HMI_MC_RES_OK : HMI_MC_RES_NG;
         mm_text(s.diff, a, sizeof(a));
         mm_text(cfg.tol, b, sizeof(b));
-        snprintf(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s %s %s mm", a,
-                 s.result == RIO_RESULT_OK ? "\xE2\x89\xA4" : ">", b);
+        const bool dh_bad = s.diff > cfg.tol;
+        int first = -1;
+        for (int i = 0; i < SEQ_POINTS && first < 0; i++) {
+            if ((s.m_bad >> i) & 1) {
+                first = i;
+            }
+        }
+        if (first >= 0 && dh_bad) {
+            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s > %s mm \xC2\xB7 P%02d off master", a, b,
+                     first + 1);
+        } else if (first >= 0) {
+            sdev_text(s.m_dev[first], a, sizeof(a));
+            mm_text(m.dev, b, sizeof(b));
+            fit(o->result_detail, sizeof(o->result_detail), "P%02d %s mm vs master (\xC2\xB1%s)", first + 1, a, b);
+        } else {
+            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s %s %s mm", a, dh_bad ? ">" : "\xE2\x89\xA4",
+                     b);
+        }
+        break;
+    }
+    case RIO_RESULT_MASTER:
+        o->result = HMI_MC_RES_MASTER;
+        snprintf(o->result_detail, sizeof(o->result_detail), "Stored as master M1-M4");
         break;
     case RIO_RESULT_ERROR:
         o->result = HMI_MC_RES_ERROR;
@@ -143,7 +208,7 @@ static void status_cb(hmi_mc_status_t *o)
         break;
     case RIO_RESULT_RUNNING:
         o->result = HMI_MC_RES_NONE;
-        snprintf(o->result_detail, sizeof(o->result_detail), "Measuring\xE2\x80\xA6");
+        snprintf(o->result_detail, sizeof(o->result_detail), s.master_run ? "Measuring the master\xE2\x80\xA6" : "Measuring\xE2\x80\xA6");
         break;
     default:
         o->result = HMI_MC_RES_NONE;
@@ -151,8 +216,8 @@ static void status_cb(hmi_mc_status_t *o)
         break;
     }
 
-    /* Heights: the max and min of a finished cycle marked, the one being measured in accent */
-    const bool done = s.result == RIO_RESULT_OK || s.result == RIO_RESULT_NG;
+    /* Heights: the max and min of a finished cycle marked, the one being measured in accent; with
+     * the master check, the difference to the master under each (red when over the deviation) */
     int imax = -1, imin = -1;
     for (int i = 0; i < SEQ_POINTS; i++) {
         if (!s.h_valid[i]) {
@@ -165,16 +230,32 @@ static void status_cb(hmi_mc_status_t *o)
             imin = i;
         }
     }
-    snprintf(o->values_title, sizeof(o->values_title), "Heights (mm)");
+    const bool dh_bad = done && s.diff > cfg.tol;
+    snprintf(o->values_title, sizeof(o->values_title), "%s",
+             s.master_run || s.result == RIO_RESULT_MASTER ? "Master heights (mm)"
+             : m_show                                      ? "Heights, vs master (mm)"
+                                                           : "Heights (mm)");
     o->n_values = SEQ_POINTS + 2;
     for (int i = 0; i < SEQ_POINTS; i++) {
         hmi_mc_value_t *v = &o->values[i];
-        snprintf(v->name, sizeof(v->name), "H%d \xC2\xB7 P%02d%s", i + 1, i + 1,
-                 done && i == imax ? " max" : done && i == imin ? " min" : "");
+        const char *tag = done && i == imax ? " max" : done && i == imin ? " min" : "";
+        v->unit[0] = '\0';
+        if (m_show && s.h_valid[i]) {
+            /* The difference to the master in the caption ("H3 max · -0.10"): beside the value a
+             * height like -15.40 leaves it no room */
+            char dv[16];
+            sdev_text(m_dev[i], dv, sizeof(dv));
+            fit(v->name, sizeof(v->name), "H%d%s \xC2\xB7 %s", i + 1, tag, dv);
+        } else {
+            snprintf(v->name, sizeof(v->name), "%s%d \xC2\xB7 P%02d%s",
+                     s.master_run || s.result == RIO_RESULT_MASTER ? "M" : "H", i + 1, i + 1, tag);
+        }
         if (s.h_valid[i]) {
             mm_text(s.h[i], v->value, sizeof(v->value));
-            v->tone = done && (i == imax || i == imin) ? (s.result == RIO_RESULT_NG ? HMI_MC_TONE_BAD : HMI_MC_TONE_ACCENT)
-                                                        : HMI_MC_TONE_NORMAL;
+            const bool mb = (m_bad >> i) & 1;
+            v->tone = mb ? HMI_MC_TONE_BAD
+                    : done && (i == imax || i == imin) ? (dh_bad ? HMI_MC_TONE_BAD : HMI_MC_TONE_ACCENT)
+                    : HMI_MC_TONE_NORMAL;
         } else {
             v->value[0] = '\0';
             v->tone = s.state == SEQ_ST_RUNNING && s.point == i ? HMI_MC_TONE_ACCENT : HMI_MC_TONE_DIM;
@@ -184,14 +265,23 @@ static void status_cb(hmi_mc_status_t *o)
     snprintf(d->name, sizeof(d->name), "\xCE\x94H max \xE2\x88\x92 min");
     if (done) {
         mm_text(s.diff, d->value, sizeof(d->value));
-        d->tone = s.result == RIO_RESULT_OK ? HMI_MC_TONE_GOOD : HMI_MC_TONE_BAD;
+        d->tone = dh_bad ? HMI_MC_TONE_BAD : HMI_MC_TONE_GOOD;
     } else {
         d->tone = HMI_MC_TONE_DIM;
     }
+    /* Tolerance; with the master check, the master deviation in small beside it */
     hmi_mc_value_t *t = &o->values[SEQ_POINTS + 1];
-    snprintf(t->name, sizeof(t->name), "Tolerance");
     mm_text(cfg.tol, t->value, sizeof(t->value));
+    t->unit[0] = '\0';
     t->tone = HMI_MC_TONE_NORMAL;
+    if (m_on) {
+        mm_text(m.dev, b, sizeof(b));
+        snprintf(t->name, sizeof(t->name), "Tol. \xC2\xB7 master");
+        fit(t->unit, sizeof(t->unit), "\xC2\xB1%s", b);
+        t->tone = m.valid ? HMI_MC_TONE_NORMAL : HMI_MC_TONE_BAD; /* no master stored yet */
+    } else {
+        snprintf(t->name, sizeof(t->name), "Tolerance");
+    }
 
     live_gauge(&o->live, cfg.gauge_id);
 }
@@ -206,6 +296,7 @@ static bool command_cb(hmi_mc_cmd_t cmd, char *why, size_t len)
     case HMI_MC_CMD_MANUAL: return seq_request(SEQ_REQ_MANUAL, why, len);
     case HMI_MC_CMD_COUNT_RESET: return seq_request(SEQ_REQ_COUNT_RESET, why, len);
     case HMI_MC_CMD_ORG: return seq_request(SEQ_REQ_ORG, why, len);
+    case HMI_MC_CMD_MASTER: return seq_request(SEQ_REQ_MASTER, why, len);
     }
     return false;
 }
@@ -251,8 +342,43 @@ static bool samples_set(double v)
     return true;
 }
 
+/* The tolerance (max - min) and the master deviation, in mm with 3 decimals (stored in 0.0001 mm) */
+static double tol_get(void)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    return c.tol / 10000.0;
+}
+
+static bool tol_set(double v)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    c.tol = (int32_t)(v * 10000.0 + 0.5);
+    (void)seq_cfg_set(&c);
+    return true;
+}
+
+static double mdev_get(void)
+{
+    seq_master_t m;
+    seq_master_get(&m);
+    return m.dev / 10000.0;
+}
+
+static bool mdev_set(double v)
+{
+    seq_master_t m;
+    seq_master_get(&m);
+    m.dev = (int32_t)(v * 10000.0 + 0.5);
+    (void)seq_master_set(&m);
+    return true;
+}
+
 static const hmi_mc_param_t s_params[] = {
     {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
+    {"Tolerance (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, tol_get, tol_set},
+    {"Master deviation \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mdev_get, mdev_set},
 };
 
 static const hmi_machine_t s_machine = {
@@ -262,6 +388,10 @@ static const hmi_machine_t s_machine = {
     .start_hint = "Start: press both start buttons on the machine",
     .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
                 "P01 (load position). Nothing is measured.",
+    .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
+                   "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
+                   "when a height differs from its master by more than the master deviation "
+                   "(Settings \xE2\x80\xBA Time).",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",

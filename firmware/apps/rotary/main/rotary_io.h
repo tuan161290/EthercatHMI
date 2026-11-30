@@ -48,5 +48,6 @@ typedef enum {
     RIO_RESULT_NG = 2,
     RIO_RESULT_ERROR = 3,   /*!< No result: measurement or machine error */
     RIO_RESULT_ABORTED = 4, /*!< Stopped by the operator */
+    RIO_RESULT_MASTER = 5,  /*!< A master cycle stored the master heights (no OK/NG, not counted) */
     RIO_RESULT_RUNNING = 10,
 } rio_result_t;

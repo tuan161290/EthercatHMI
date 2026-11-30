@@ -107,6 +107,7 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 | `plc w <addr> <val>` | Ghi một holding register (FC06) |
 | `seq` | Trạng thái chu trình, H1–H4, ΔH, kết quả, bộ đếm, word IO |
 | `seq start\|stop\|reset` | Như các nút (start bỏ qua kiểm tra hai nút) |
+| `seq master` | Đo chi tiết master, như nút Master trên trang Main (`docs/ROTARY_CYCLE_IO.md` mục 2) |
 | `seq cfg [...]` | Cài đặt và timer của chu trình (`docs/ROTARY_CYCLE_IO.md` mục 2) |
 | `seq out <hex>\|off` | Thử đầu ra khi máy đứng yên |
 | `seq count reset` | Xóa bộ đếm OK/NG |
@@ -125,5 +126,6 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 
 - Chạy chu trình với trục, đầu đo và PLC thật (chưa chạy lần nào).
 - Dung sai thật của chi tiết (mặc định tạm 0,0200 mm). IO đã chốt ngày 2026-11-30 (không có xi lanh, cảm biến phôi, cửa che); còn phải xác nhận EMG là tiếp điểm NC.
-- Trang cài đặt của chu trình (dung sai, số lần đọc, các tùy chọn) trên HMI: hiện chỉ đặt được bằng `seq cfg`.
+- Trang cài đặt của chu trình trên HMI: dung sai, sai lệch master và số lần đọc đã có ở Settings › Time; giới hạn tuyệt đối, ID amplifier và các tùy chọn khác vẫn chỉ đặt được bằng `seq cfg`.
+- Đo master với chi tiết master thật (mới thử trên bàn, không có chi tiết).
 - Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

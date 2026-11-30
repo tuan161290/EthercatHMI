@@ -4,7 +4,8 @@
  *   left:  state card (state, step, note, live reading, progress), last result with the measured
  *          values, production figures (total, OK, NG, cycle time);
  *   right: Auto / Manual, Start (only if the machine allows a start from the screen, else a hint
- *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Reset counters.
+ *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Master (if
+ *          the machine has it), Reset counters.
  *   The latest active alarm is shown in red on the state card's note line; a tap opens Alarms.
  * Polled every POLL_MS; texts change only when they differ (hmi_set_text).
  */
@@ -117,6 +118,22 @@ static void on_org(lv_event_t *e)
     hmi_confirm("Return to origin?", mc && mc->org_text ? mc->org_text : "", "ORG", false, org_cb, NULL);
 }
 
+static void master_cb(bool ok, void *user)
+{
+    (void)user;
+    if (ok) {
+        command(HMI_MC_CMD_MASTER);
+    }
+}
+
+static void on_master(lv_event_t *e)
+{
+    (void)e;
+    const hmi_machine_t *mc = hmi_machine();
+    hmi_confirm("Measure the master?", mc && mc->master_text ? mc->master_text : "", "Measure master", false,
+                master_cb, NULL);
+}
+
 static void on_note(lv_event_t *e)
 {
     (void)e;
@@ -188,6 +205,7 @@ static void show_result(const hmi_mc_status_t *st)
     case HMI_MC_RES_NG: text = "NG"; bg = HMI_CRITICAL_BG; fg = HMI_CRITICAL; break;
     case HMI_MC_RES_ERROR: text = "Error"; bg = HMI_CAUTION_BG; fg = HMI_CAUTION; break;
     case HMI_MC_RES_ABORTED: text = "Stopped"; break;
+    case HMI_MC_RES_MASTER: text = "Master"; fg = HMI_ACCENT; break;
     default: break;
     }
     lv_obj_set_style_bg_color(s_ui.res_box, HMI_C(bg), 0);
@@ -580,6 +598,9 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 
     row = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_size(row, LV_PCT(100), KPI_H); /* level with the counter cards */
+    if (mc->master_text) {
+        row_button(row, NO_ICON, "Master", false, on_master);
+    }
     row_button(row, NO_ICON, "Counters 0", false, on_count_reset);
 }
 static void deleted_cb(lv_event_t *e)
