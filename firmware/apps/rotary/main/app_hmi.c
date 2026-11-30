@@ -90,7 +90,11 @@ static void status_cb(hmi_mc_status_t *o)
     o->progress = s.progress;
     switch (s.state) {
     case SEQ_ST_RUNNING:
-        snprintf(o->step, sizeof(o->step), "P%02u \xC2\xB7 %s", s.point + 1, s.step);
+        if (s.org) {
+            snprintf(o->step, sizeof(o->step), "ORG \xC2\xB7 %s", s.step);
+        } else {
+            snprintf(o->step, sizeof(o->step), "P%02u \xC2\xB7 %s", s.point + 1, s.step);
+        }
         o->cycle_ms = s.elapsed_ms;
         break;
     case SEQ_ST_STOPPING:
@@ -199,6 +203,7 @@ static bool command_cb(hmi_mc_cmd_t cmd, char *why, size_t len)
     case HMI_MC_CMD_AUTO: return seq_request(SEQ_REQ_AUTO, why, len);
     case HMI_MC_CMD_MANUAL: return seq_request(SEQ_REQ_MANUAL, why, len);
     case HMI_MC_CMD_COUNT_RESET: return seq_request(SEQ_REQ_COUNT_RESET, why, len);
+    case HMI_MC_CMD_ORG: return seq_request(SEQ_REQ_ORG, why, len);
     }
     return false;
 }
@@ -232,6 +237,8 @@ static const hmi_machine_t s_machine = {
     .command = command_cb,
     .screen_start = false,
     .start_hint = "Start: press both start buttons on the machine",
+    .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
+                "P01 (load position). Nothing is measured.",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",

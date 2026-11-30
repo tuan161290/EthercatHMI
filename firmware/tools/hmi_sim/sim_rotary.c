@@ -91,6 +91,8 @@ static const hmi_machine_t s_machine = {
     .command = command_cb,
     .screen_start = false,
     .start_hint = "Start: press both start buttons on the machine",
+    .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
+                "P01 (load position). Nothing is measured.",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",

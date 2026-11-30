@@ -67,6 +67,8 @@ typedef struct {
     uint8_t progress;        /*!< Of the running cycle, 0..100 % */
     uint32_t elapsed_ms;     /*!< Of the running cycle */
     bool force;              /*!< Outputs forced (HMI IO monitor or console "seq out") */
+    bool org;                /*!< The running sequence is ORG (return to origin), not a measuring cycle */
+    char org_why[48];        /*!< Why ORG is not possible now; "" = possible */
 } seq_status_t;
 
 /** Load the settings, name the timers, start the sequence task and register the console command "seq". */
@@ -83,6 +85,7 @@ typedef enum {
     SEQ_REQ_AUTO,
     SEQ_REQ_MANUAL,       /*!< Refused while a cycle runs */
     SEQ_REQ_COUNT_RESET,
+    SEQ_REQ_ORG,          /*!< Return to origin: servo on, homing (if set), back to P01. Idle only */
 } seq_req_t;
 
 /** A request from the HMI. @return false if refused; `why` (may be NULL) says why */

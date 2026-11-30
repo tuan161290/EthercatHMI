@@ -85,7 +85,8 @@ typedef struct {
 } counters_t;
 
 /* Console requests */
-static volatile bool s_req_start, s_req_stop, s_req_reset;
+static volatile bool s_req_start, s_req_stop, s_req_reset, s_req_org;
+static bool s_org; /* the running sequence is ORG: no measuring, no result, no counting */
 static volatile int32_t s_force_out = -1; /* "seq out": output word while idle, -1 = off */
 static volatile bool s_auto = true;       /* Auto: two-hand start; Manual: no start, HMI motion allowed */
 
@@ -280,12 +281,15 @@ static void set_result(uint8_t r)
     xSemaphoreGive(s_lock);
 }
 
-/* An error during a cycle: stop the axis, no result. */
+/* An error during a cycle: stop the axis, no result (ORG keeps the last cycle's result). */
 static void fail(const char *code, const char *title, const char *cause, bool quick)
 {
     raise_alarm(code, title, cause);
     axis_simple(quick ? ECAT_AXIS_QUICK_STOP : ECAT_AXIS_STOP);
-    set_result(RIO_RESULT_ERROR);
+    if (!s_org) {
+        set_result(RIO_RESULT_ERROR);
+    }
+    s_org = false;
     go(ST_ALARM);
 }
 
@@ -367,6 +371,31 @@ static const char *not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
     return NULL;
 }
 
+/* ORG needs less than a cycle: no gauge and no teach points (without P01 it only homes). */
+static const char *org_not_ready(const seq_cfg_t *c, uint16_t in, bool plc_ok)
+{
+    if (!plc_ok) {
+        return "PLC not answering";
+    }
+    if (!(in & RIO_IN_ESTOP_OK)) {
+        return "Emergency stop";
+    }
+    if (!s_axes.in_op) {
+        return "EtherCAT not in OP";
+    }
+    const ecat_axis_status_t *a = axis();
+    if (a == NULL) {
+        return "Axis not found";
+    }
+    if (!a->available) {
+        return "Axis not available";
+    }
+    if ((c->flags & SEQ_F_HOME) && !a->home_method_valid) {
+        return "Homing method not set in the drive";
+    }
+    return NULL;
+}
+
 static void find_axis(const seq_cfg_t *c)
 {
     s_axis = -1;
@@ -429,12 +458,37 @@ static void start_cycle(void)
     s_point = 0;
     s_buzz_until = 0;
     s_force_out = -1;
+    s_org = false;
     const ecat_axis_status_t *a = axis();
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
     }
     ESP_LOGI(TAG, "cycle start");
     go(ST_ENABLE);
+}
+
+/* ORG: servo on, homing (if set, also when already homed), back to P01 (if taught). */
+static void start_org(void)
+{
+    s_cycle_t0 = now_us();
+    s_force_out = -1;
+    s_org = true;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_pub.point = 0;
+    xSemaphoreGive(s_lock);
+    const ecat_axis_status_t *a = axis();
+    if (a->error != ECAT_AXERR_NONE) {
+        axis_simple(ECAT_AXIS_RESET);
+    }
+    ESP_LOGI(TAG, "ORG start");
+    go(ST_ENABLE);
+}
+
+static void org_done(void)
+{
+    s_org = false;
+    ESP_LOGI(TAG, "ORG done in %lu ms", (unsigned long)((now_us() - s_cycle_t0) / 1000));
+    go(ST_IDLE);
 }
 
 /* Move to teach point `pt` and enter step `next` (ST_MOVE or ST_RETURN), or raise an alarm. */
@@ -521,6 +575,19 @@ static void evaluate(void)
     }
 }
 
+/* After servo on and homing: a cycle goes to its first check position, ORG back to P01 (or ends
+ * there when no point is taught). */
+static void after_home(void)
+{
+    if (!s_org) {
+        move_to(0, ST_MOVE);
+    } else if (s_pts.n_axes == 1 && s_pts.n_points >= 1) {
+        move_to(0, ST_RETURN);
+    } else {
+        org_done();
+    }
+}
+
 static void step(uint16_t in, bool plc_ok)
 {
     const seq_cfg_t *c = &s_cfg;
@@ -552,8 +619,11 @@ static void step(uint16_t in, bool plc_ok)
         if (stop) {
             s_req_stop = false;
             axis_simple(ECAT_AXIS_STOP);
-            set_result(RIO_RESULT_ABORTED);
-            ESP_LOGW(TAG, "cycle stopped by the operator");
+            if (!s_org) {
+                set_result(RIO_RESULT_ABORTED);
+            }
+            ESP_LOGW(TAG, "%s stopped by the operator", s_org ? "ORG" : "cycle");
+            s_org = false;
             go(ST_STOP);
             return;
         }
@@ -576,16 +646,24 @@ static void step(uint16_t in, bool plc_ok)
             } else {
                 start_cycle();
             }
+        } else if (s_req_org) {
+            s_req_org = false;
+            const char *why = org_not_ready(c, in, plc_ok);
+            if (why) {
+                ESP_LOGW(TAG, "ORG refused: %s", why);
+            } else {
+                start_org();
+            }
         }
         break;
     }
     case ST_ENABLE:
         if (a->enabled) {
-            if ((c->flags & SEQ_F_HOME) && !a->homed) {
+            if ((c->flags & SEQ_F_HOME) && (s_org || !a->homed)) {
                 axis_simple(ECAT_AXIS_HOME);
                 go(ST_HOME);
             } else {
-                move_to(0, ST_MOVE);
+                after_home();
             }
         } else if (ms_in_step() == 0 || a->job == ECAT_JOB_IDLE) {
             if (ms_in_step() < SEQ_PERIOD_MS * 2) {
@@ -594,7 +672,7 @@ static void step(uint16_t in, bool plc_ok)
                 fail("R02", "Servo on failed", ecat_axis_error_text(a->error), false);
             }
         }
-        if (s_step == ST_ENABLE && ms_in_step() > ENABLE_TIMEOUT_MS) {
+        if (s_step == ST_ENABLE && ms_in_step() > ENABLE_TIMEOUT_MS && !a->enabled) {
             fail("R02", "Servo on failed", "Not in Operation enabled within 3 s", false);
         }
         break;
@@ -602,7 +680,7 @@ static void step(uint16_t in, bool plc_ok)
         if (ms_in_step() >= MOVE_MIN_MS && a->error != ECAT_AXERR_NONE) {
             fail("R04", "Homing failed", ecat_axis_error_text(a->error), false);
         } else if (ms_in_step() >= MOVE_MIN_MS && a->homed && a->job == ECAT_JOB_IDLE) {
-            move_to(0, ST_MOVE);
+            after_home();
         } else if (ms_in_step() > machine_timer_ms(T_HOME)) {
             axis_simple(ECAT_AXIS_STOP);
             fail("R04", "Homing failed", "Not homed within T07", false);
@@ -652,8 +730,12 @@ static void step(uint16_t in, bool plc_ok)
         break;
     case ST_RETURN:
         if (move_state() == 1) {
-            evaluate();
-            go(ST_IDLE);
+            if (s_org) {
+                org_done();
+            } else {
+                evaluate();
+                go(ST_IDLE);
+            }
         }
         break;
     case ST_STOP:
@@ -763,11 +845,19 @@ static void seq_task(void *arg)
         s_pub.outputs_echo = (c.flags & SEQ_F_NO_PLC) ? 0 : s_field.plc_regs[RIO_R_OUT_ECHO];
         s_pub.auto_mode = s_auto;
         s_pub.force = s_force_out >= 0 && s_step == ST_IDLE;
+        s_pub.org = s_org;
+        const char *org_why = s_step == ST_IDLE ? org_not_ready(&c, in, plc_ok) : "A cycle is running";
+        if (s_step == ST_ALARM) {
+            org_why = "Reset the alarm first";
+        }
+        strlcpy(s_pub.org_why, org_why ? org_why : "", sizeof s_pub.org_why);
         if (s_step != ST_IDLE && s_step != ST_ALARM) {
             /* 24 % per check position; within one, the steps after the move */
             static const uint8_t in_point[] = { [ST_MOVE] = 0, [ST_SETTLE] = 10, [ST_READ] = 16 };
             uint8_t p = 0;
-            if (s_step == ST_RETURN) {
+            if (s_org) {
+                p = s_step == ST_ENABLE ? 5 : s_step == ST_HOME ? 30 : 70;
+            } else if (s_step == ST_RETURN) {
                 p = 96;
             } else if (s_step >= ST_MOVE && s_step <= ST_READ) {
                 p = (uint8_t)(s_point * 24 + in_point[s_step]);
@@ -918,6 +1008,12 @@ static int cmd_seq(int argc, char **argv)
         s_req_reset = true;
         return 0;
     }
+    if (argc >= 2 && strcmp(argv[1], "org") == 0) {
+        char why[64] = "";
+        bool ok = seq_request(SEQ_REQ_ORG, why, sizeof why);
+        printf("%s\n", ok ? "ORG requested" : why);
+        return ok ? 0 : 1;
+    }
     if (argc >= 3 && strcmp(argv[1], "mode") == 0) {
         char why[64] = "";
         bool ok = seq_request(strcmp(argv[2], "manual") == 0 ? SEQ_REQ_MANUAL : SEQ_REQ_AUTO, why, sizeof why);
@@ -945,6 +1041,7 @@ static int cmd_seq(int argc, char **argv)
     if (argc >= 2) {
         printf("seq                  state, last result, IO\n"
                "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
+               "seq org              return to origin (as ORG on the Main page)\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
@@ -1023,6 +1120,18 @@ bool seq_request(seq_req_t req, char *why, size_t why_len)
         xSemaphoreGive(s_lock);
         counters_save();
         return true;
+    case SEQ_REQ_ORG: {
+        char w[sizeof s_pub.org_why];
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        strlcpy(w, s_pub.org_why, sizeof w);
+        xSemaphoreGive(s_lock);
+        if (w[0]) {
+            set_why(why, why_len, w);
+            return false;
+        }
+        s_req_org = true; /* checked again by the task */
+        return true;
+    }
     }
     set_why(why, why_len, "Unknown request.");
     return false;

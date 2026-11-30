@@ -79,6 +79,7 @@ typedef enum {
     HMI_MC_CMD_AUTO,
     HMI_MC_CMD_MANUAL,
     HMI_MC_CMD_COUNT_RESET,
+    HMI_MC_CMD_ORG,      /*!< Return to origin (only if hmi_machine_t.org_text is set) */
 } hmi_mc_cmd_t;
 
 /** One IO point of the machine's IO list. */
@@ -94,6 +95,8 @@ typedef struct {
     bool (*command)(hmi_mc_cmd_t cmd, char *why, size_t why_len);
     bool screen_start;       /*!< Main shows a Start button; false: start only from the machine's buttons */
     const char *start_hint;  /*!< Shown instead of the Start button, e.g. "Press both start buttons" */
+    /** Main shows an ORG button (return to origin) that asks with this text first; NULL = no button */
+    const char *org_text;
 
     /* ---- Manual ---- */
     bool no_actuators;       /*!< Hide the Actuators pill */

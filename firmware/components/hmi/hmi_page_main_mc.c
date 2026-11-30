@@ -4,7 +4,8 @@
  *   left:  state card (state, step, note, live reading, cycle time, progress), last result with the measured
  *          values, production figures (total, OK, NG, cycle time);
  *   right: Auto / Manual, Start (only if the machine allows a start from the screen, else a hint
- *          to use the machine's buttons), Stop, Reset, Reset counters, latest alarm.
+ *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Reset counters.
+ *   The latest active alarm is shown in red on the state card's note line; a tap opens Alarms.
  * Polled every POLL_MS; texts change only when they differ (hmi_set_text).
  */
 
@@ -30,9 +31,8 @@ typedef struct {
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
     lv_obj_t *kpi_value[4], *kpi_sub[4];
     lv_obj_t *seg_auto, *seg_manual;
-    lv_obj_t *alarm_card, *alarm_title, *alarm_text, *alarm_sub;
     int8_t shown_state, shown_result, shown_mode;
-    uint32_t alarm_gen;
+    bool note_is_alarm; /* the note line shows the latest alarm: a tap opens Alarms */
 } ui_t;
 
 static ui_t s_ui;
@@ -92,10 +92,27 @@ static void on_count_reset(lv_event_t *e)
                 NULL);
 }
 
-static void on_open_alarms(lv_event_t *e)
+static void org_cb(bool ok, void *user)
+{
+    (void)user;
+    if (ok) {
+        command(HMI_MC_CMD_ORG);
+    }
+}
+
+static void on_org(lv_event_t *e)
 {
     (void)e;
-    hmi_shell_show(HMI_PAGE_ALARMS);
+    const hmi_machine_t *mc = hmi_machine();
+    hmi_confirm("Return to origin?", mc && mc->org_text ? mc->org_text : "", "ORG", false, org_cb, NULL);
+}
+
+static void on_note(lv_event_t *e)
+{
+    (void)e;
+    if (s_ui.note_is_alarm) {
+        hmi_shell_show(HMI_PAGE_ALARMS);
+    }
 }
 
 /* ---- Update ---- */
@@ -172,35 +189,6 @@ static void show_result(const hmi_mc_status_t *st)
     hmi_set_text(s_ui.res_label, text);
 }
 
-static void show_alarm(void)
-{
-    const uint32_t gen = machine_alarm_gen();
-    if (gen == s_ui.alarm_gen && s_ui.alarm_gen != 0) {
-        return;
-    }
-    s_ui.alarm_gen = gen ? gen : 1;
-    int total = 0, errors = 0, unacked = 0;
-    machine_alarm_counts(&total, &errors, &unacked);
-    if (total == 0) {
-        lv_obj_set_style_bg_color(s_ui.alarm_card, HMI_C(HMI_WHITE), 0);
-        hmi_set_text(s_ui.alarm_title, "Alarms");
-        hmi_set_text(s_ui.alarm_text, "No active alarm");
-        hmi_set_text(s_ui.alarm_sub, " ");
-        return;
-    }
-    machine_alarm_t a;
-    if (machine_alarm_list(&a, 1) < 1) {
-        return;
-    }
-    lv_obj_set_style_bg_color(s_ui.alarm_card, HMI_C(errors ? HMI_CRITICAL_BG : HMI_CAUTION_BG), 0);
-    hmi_set_text(s_ui.alarm_title, "Latest alarm");
-    char t[96];
-    snprintf(t, sizeof(t), "%s \xC2\xB7 %s", a.code, a.title);
-    hmi_set_text(s_ui.alarm_text, t);
-    snprintf(t, sizeof(t), "%d active \xC2\xB7 %d not acknowledged", total, unacked);
-    hmi_set_text(s_ui.alarm_sub, t);
-}
-
 static void show_live(const hmi_mc_status_t *st)
 {
     lv_obj_set_hidden(s_ui.live_box, st->live.name[0] == '\0');
@@ -221,6 +209,38 @@ static void live_cb(lv_timer_t *t)
     }
 }
 
+/*
+ * The note line: the latest active alarm in red (a tap opens Alarms), else why the machine cannot
+ * start (caution). While not ready with an alarm shown, the reason moves to the step line.
+ */
+static void show_note(const hmi_mc_status_t *st)
+{
+    char t[160];
+    int total = 0;
+    machine_alarm_counts(&total, NULL, NULL);
+    machine_alarm_t a;
+    s_ui.note_is_alarm = total > 0 && machine_alarm_list(&a, 1) == 1;
+    if (s_ui.note_is_alarm) {
+        if (total > 1) {
+            snprintf(t, sizeof(t), "%s \xC2\xB7 %s  (+%d more)", a.code, a.title, total - 1);
+        } else {
+            snprintf(t, sizeof(t), "%s \xC2\xB7 %s", a.code, a.title);
+        }
+        hmi_set_text(s_ui.note, t);
+        lv_obj_set_style_text_color(s_ui.note, HMI_C(HMI_CRITICAL), 0);
+        if (st->state == HMI_MC_NOT_READY && st->note[0]) {
+            snprintf(t, sizeof(t), "%s: %s", st->step, st->note);
+            hmi_set_text(s_ui.step, t);
+        } else {
+            hmi_set_text(s_ui.step, st->step[0] ? st->step : " ");
+        }
+        return;
+    }
+    hmi_set_text(s_ui.step, st->step[0] ? st->step : " ");
+    hmi_set_text(s_ui.note, st->note[0] ? st->note : " ");
+    lv_obj_set_style_text_color(s_ui.note, HMI_C(st->state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION), 0);
+}
+
 static void refresh(void)
 {
     hmi_mc_status_t st;
@@ -229,9 +249,7 @@ static void refresh(void)
     }
     char t[64];
     show_state(&st);
-    hmi_set_text(s_ui.step, st.step[0] ? st.step : " ");
-    hmi_set_text(s_ui.note, st.note[0] ? st.note : " ");
-    lv_obj_set_style_text_color(s_ui.note, HMI_C(st.state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION), 0);
+    show_note(&st);
     if (st.cycle_ms) {
         snprintf(t, sizeof(t), "%lu.%02lu s", (unsigned long)(st.cycle_ms / 1000), (unsigned long)(st.cycle_ms % 1000 / 10));
         hmi_set_text(s_ui.cycle, t);
@@ -278,7 +296,6 @@ static void refresh(void)
         segment_style(s_ui.seg_auto, st.auto_mode);
         segment_style(s_ui.seg_manual, !st.auto_mode);
     }
-    show_alarm();
 }
 
 static void poll_cb(lv_timer_t *t)
@@ -331,6 +348,8 @@ static void state_card(lv_obj_t *col)
 
     s_ui.note = hmi_label(card, " ", HMI_FS_BODY, HMI_SEMIBOLD, HMI_CAUTION);
     lv_obj_set_width(s_ui.note, LV_PCT(100));
+    lv_obj_set_clickable(s_ui.note, true);
+    lv_obj_add_event_cb(s_ui.note, on_note, LV_EVENT_CLICKED, NULL);
     lv_label_set_long_mode(s_ui.note, LV_LABEL_LONG_MODE_DOTS);
 
     lv_obj_t *track = hmi_box(card, -1, 0);
@@ -424,6 +443,35 @@ static lv_obj_t *segment(lv_obj_t *track, const char *text, lv_event_cb_t cb)
     return s;
 }
 
+/* A row of the right column that takes a share of the free height (at least min_h). */
+static lv_obj_t *grow_row(lv_obj_t *col, int32_t min_h, int grow)
+{
+    lv_obj_t *row = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_style_min_height(row, min_h, 0);
+    lv_obj_set_flex_grow(row, grow);
+    return row;
+}
+
+#define NO_ICON (-1)
+
+static lv_obj_t *row_button(lv_obj_t *row, int icon, const char *text, bool strong, lv_event_cb_t cb)
+{
+    lv_obj_t *b = hmi_control(row, 0, LV_PCT(100));
+    lv_obj_set_flex_grow(b, 1);
+    if (icon != NO_ICON) {
+        hmi_icon(b, (hmi_icon_t)icon, HMI_ICON_BTN, HMI_TEXT);
+    }
+    hmi_label(b, text, HMI_FS_LARGE, strong ? HMI_SEMIBOLD : HMI_REGULAR, HMI_TEXT);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    return b;
+}
+
+/*
+ * Right column: Auto / Manual on top, then the start hint (or Start), Stop, ORG and Reset, and
+ * Counters 0. Everything below the mode switch shares the column's height (Stop the biggest), so
+ * there is no empty space at the bottom.
+ */
 static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 {
     lv_obj_t *track = hmi_box(col, LV_FLEX_FLOW_ROW, 4);
@@ -441,60 +489,43 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
     lv_obj_t *b;
     if (mc->screen_start) {
         b = hmi_filled_button(col, 84, HMI_SUCCESS, 8);
+        lv_obj_set_style_min_height(b, 84, 0);
+        lv_obj_set_flex_grow(b, 2);
         lv_obj_add_event_cb(b, on_start, LV_EVENT_CLICKED, NULL);
         hmi_icon(b, HMI_ICON_PLAY, 26, HMI_WHITE);
         hmi_label(b, "Start", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_WHITE);
     } else {
         lv_obj_t *hint = hmi_card(col, 10, 14, 0);
-        lv_obj_set_size(hint, LV_PCT(100), 84);
+        lv_obj_set_width(hint, LV_PCT(100));
+        lv_obj_set_style_min_height(hint, 84, 0);
+        lv_obj_set_flex_grow(hint, 2);
         lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(hint, 12, 0);
-        hmi_icon(hint, HMI_ICON_PLAY, 24, HMI_SUCCESS);
-        lv_obj_t *l = hmi_label(hint, mc->start_hint ? mc->start_hint : "Start on the machine", HMI_FS_BODY,
+        hmi_icon(hint, HMI_ICON_PLAY, 28, HMI_SUCCESS);
+        lv_obj_t *l = hmi_label(hint, mc->start_hint ? mc->start_hint : "Start on the machine", HMI_FS_LARGE,
                                 HMI_SEMIBOLD, HMI_TEXT);
         lv_obj_set_flex_grow(l, 1);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     }
 
     b = hmi_filled_button(col, 68, HMI_CRITICAL, 8);
+    lv_obj_set_style_min_height(b, 68, 0);
+    lv_obj_set_flex_grow(b, 3);
     lv_obj_add_event_cb(b, on_stop, LV_EVENT_CLICKED, NULL);
-    hmi_icon(b, HMI_ICON_STOP, 22, HMI_WHITE);
-    hmi_label(b, "Stop", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_WHITE);
+    hmi_icon(b, HMI_ICON_STOP, 26, HMI_WHITE);
+    hmi_label(b, "Stop", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_WHITE);
 
-    lv_obj_t *pair = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
-    lv_obj_set_width(pair, LV_PCT(100));
-    b = hmi_control(pair, 0, 56);
-    lv_obj_set_flex_grow(b, 1);
-    hmi_icon(b, HMI_ICON_RESET, HMI_ICON_BTN, HMI_TEXT);
-    hmi_label(b, "Reset", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
-    lv_obj_add_event_cb(b, on_reset, LV_EVENT_CLICKED, NULL);
-    b = hmi_control(pair, 0, 56);
-    lv_obj_set_flex_grow(b, 1);
-    hmi_label(b, "Counters 0", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
-    lv_obj_add_event_cb(b, on_count_reset, LV_EVENT_CLICKED, NULL);
-
-    s_ui.alarm_card = hmi_card(col, 12, 14, 4);
-    lv_obj_set_width(s_ui.alarm_card, LV_PCT(100));
-    lv_obj_set_flex_grow(s_ui.alarm_card, 1);
-    lv_obj_set_clickable(s_ui.alarm_card, true);
-    lv_obj_add_style(s_ui.alarm_card, &hmi_st_pressed_dim, LV_STATE_PRESSED);
-    lv_obj_add_event_cb(s_ui.alarm_card, on_open_alarms, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *head = hmi_box(s_ui.alarm_card, LV_FLEX_FLOW_ROW, 8);
-    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    hmi_icon(head, HMI_ICON_BELL, 20, HMI_TEXT);
-    s_ui.alarm_title = hmi_label(head, "Alarms", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
-    s_ui.alarm_text = hmi_label(s_ui.alarm_card, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
-    lv_obj_set_width(s_ui.alarm_text, LV_PCT(100));
-    lv_label_set_long_mode(s_ui.alarm_text, LV_LABEL_LONG_MODE_WRAP);
-    s_ui.alarm_sub = hmi_label(s_ui.alarm_card, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    hmi_spacer(s_ui.alarm_card);
-    lv_obj_t *link = hmi_box(s_ui.alarm_card, LV_FLEX_FLOW_ROW, 4);
-    lv_obj_set_flex_align(link, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    hmi_label(link, "Open alarms", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
-    hmi_icon(link, HMI_ICON_CHEVRON_RIGHT, 18, HMI_TEXT);
+    lv_obj_t *row = grow_row(col, 56, 2);
+    if (mc->org_text) {
+        row_button(row, HMI_ICON_HOME, "ORG", true, on_org);
+    }
+    row_button(row, HMI_ICON_RESET, "Reset", false, on_reset);
+    if (mc->org_text) {
+        row = grow_row(col, 56, 1); /* Counters 0 on a row of its own */
+    }
+    row_button(row, NO_ICON, "Counters 0", false, on_count_reset);
 }
-
 static void deleted_cb(lv_event_t *e)
 {
     (void)e;

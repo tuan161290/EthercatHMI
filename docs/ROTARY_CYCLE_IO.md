@@ -49,6 +49,13 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - Nút Stop trên trang Main hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, kết quả ABORTED, về bước 0.
 - Nếu bật `hold on`: nhả một trong hai nút start trong lúc trục đang quay cũng dừng như vậy.
 
+**ORG** (nút ORG trên trang Main, sau khi xác nhận; hoặc `seq org`), để đưa máy về trạng thái ban đầu:
+- Lần lượt: servo on → homing theo phương pháp của driver (khi `home on`, kể cả khi trục đã homing) → về P01 (nếu đã teach). Không đo, không tính OK/NG, không cộng bộ đếm, kết quả cuối giữ nguyên.
+- Dùng được cả ở Auto lẫn Manual, nhưng chỉ khi máy đứng yên. Đang có alarm thì phải Reset trước.
+- Cần PLC trả lời, EMG đã nhả, EtherCAT ở OP, có trục; nếu `home on` thì driver phải có phương pháp homing. Không cần đầu đo.
+- Trong lúc chạy, Main hiện "ORG · Homing" hoặc "ORG · Back to P01", đèn BUSY sáng. Stop và EMG dừng ORG như dừng một chu trình. Lỗi trong lúc chạy ORG báo cùng các alarm R02/R04 như chu trình.
+- **Chưa chạy trên trục thật.**
+
 **Alarm:**
 - Trục dừng (quick stop với R01 và R07), kết quả ERROR.
 - Đèn BUSY nhấp nháy 1 Hz cho đến khi Reset.
