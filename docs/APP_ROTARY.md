@@ -127,6 +127,6 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 
 - Chạy chu trình với trục, đầu đo và PLC thật (chưa chạy lần nào).
 - Dung sai thật của chi tiết (mặc định tạm 0,0200 mm). IO đã chốt ngày 2026-11-30 (không có xi lanh, cảm biến phôi, cửa che); còn phải xác nhận EMG là tiếp điểm NC.
-- Trang cài đặt của chu trình trên HMI: dung sai, sai lệch master và số lần đọc đã có ở Settings › Time; giới hạn tuyệt đối, ID amplifier và các tùy chọn khác vẫn chỉ đặt được bằng `seq cfg`.
+- Trang cài đặt của chu trình trên HMI: dung sai ΔH, dung sai master từng điểm, master M1–M4 và số lần đọc đã có ở Settings › Measuring; giới hạn tuyệt đối, ID amplifier và các tùy chọn khác vẫn chỉ đặt được bằng `seq cfg`.
 - Đo master với chi tiết master thật (mới thử trên bàn, không có chi tiết).
 - Cài đặt nối tiếp đang nằm trong Kconfig. Nếu cần đổi tại máy thì chuyển sang Settings, lưu trong machine store.

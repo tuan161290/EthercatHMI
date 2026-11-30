@@ -88,45 +88,36 @@ static bool io_force_cb(bool on, uint32_t out, char *why, size_t len)
     return false;
 }
 
-static double s_par[3] = {3, 0.03, 0.05};
+/* Settings > Measuring stand-ins: one value per setting, kept in RAM */
+static double s_par[10] = {0.03, 0.05, 0.05, 0.08, 0.05, 3, -15.4012, -15.3987, -15.3951, -15.4020};
 
-static double samples_get(void)
-{
-    return s_par[0];
-}
+#define PAR_FUNCS(n)                                                                                         \
+    static double par_get_##n(void) { return s_par[n]; }                                                     \
+    static bool par_set_##n(double v) { s_par[n] = v; return true; }
+PAR_FUNCS(0)
+PAR_FUNCS(1)
+PAR_FUNCS(2)
+PAR_FUNCS(3)
+PAR_FUNCS(4)
+PAR_FUNCS(5)
+PAR_FUNCS(6)
+PAR_FUNCS(7)
+PAR_FUNCS(8)
+PAR_FUNCS(9)
 
-static bool samples_set(double v)
-{
-    s_par[0] = v;
-    return true;
-}
-
-static double tol_get(void)
-{
-    return s_par[1];
-}
-
-static bool tol_set(double v)
-{
-    s_par[1] = v;
-    return true;
-}
-
-static double mdev_get(void)
-{
-    return s_par[2];
-}
-
-static bool mdev_set(double v)
-{
-    s_par[2] = v;
-    return true;
-}
-
+#define TOL "Tolerances"
+#define MST "Master part"
 static const hmi_mc_param_t s_params[] = {
-    {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
-    {"Tolerance (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, tol_get, tol_set},
-    {"Master deviation \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mdev_get, mdev_set},
+    {"Tolerance \xCE\x94H (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, par_get_0, par_set_0, TOL},
+    {"P01 vs master M1 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, par_get_1, par_set_1, TOL},
+    {"P02 vs master M2 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, par_get_2, par_set_2, TOL},
+    {"P03 vs master M3 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, par_get_3, par_set_3, TOL},
+    {"P04 vs master M4 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, par_get_4, par_set_4, TOL},
+    {"Readings averaged", "", 1, 20, 0, par_get_5, par_set_5, TOL},
+    {"M1 \xC2\xB7 master height at P01", "mm", -199.9999, 199.9999, 4, par_get_6, par_set_6, MST},
+    {"M2 \xC2\xB7 master height at P02", "mm", -199.9999, 199.9999, 4, par_get_7, par_set_7, MST},
+    {"M3 \xC2\xB7 master height at P03", "mm", -199.9999, 199.9999, 4, par_get_8, par_set_8, MST},
+    {"M4 \xC2\xB7 master height at P04", "mm", -199.9999, 199.9999, 4, par_get_9, par_set_9, MST},
 };
 
 static const hmi_machine_t s_machine = {
@@ -138,8 +129,8 @@ static const hmi_machine_t s_machine = {
                 "P05 (work position; P01 if P05 is not taught). Nothing is measured.",
     .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
                    "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
-                   "when a height differs from its master by more than the master deviation "
-                   "(Settings \xE2\x80\xBA Time).",
+                   "when a height differs from its master by more than that point's master "
+                   "tolerance (Settings \xE2\x80\xBA Measuring).",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
@@ -148,6 +139,8 @@ static const hmi_machine_t s_machine = {
     .point_names = s_point_names,
     .n_params = sizeof(s_params) / sizeof(s_params[0]),
     .params = s_params,
+    .params_title = "Measuring",
+    .params_caption = "Tolerances, master part, readings",
     .io_source = "PLC XBM-DN32S",
     .n_in = 16,
     .n_out = 16,

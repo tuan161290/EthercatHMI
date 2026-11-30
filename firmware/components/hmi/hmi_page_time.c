@@ -1,6 +1,6 @@
 /*
- * Settings > Time (mockup TimeSetting.dc.html): sequence timers T01..T08 on the left (then a
- * registered machine's own settings, hmi_machine_t.params), date, time and time zone on the right.
+ * Settings > Time (mockup TimeSetting.dc.html): sequence timers T01..T08 on the left, date, time and
+ * time zone on the right. (A machine's own settings are on Settings > Measuring, hmi_page_measure.c.)
  *
  * Timers are edited with the keypad and stored with Save (machine_params.h; while EtherCAT is in
  * OP the write waits until it leaves OP). The clock is set at once through the date/time picker:
@@ -21,8 +21,6 @@
 #define POLL_MS     500
 #define RIGHT_W     340
 #define VALUE_W     132
-#define FIT_ROWS    9    /* rows that fit the timers card without scrolling */
-#define ROW_FIX_H   46   /* a row of the scrolling list */
 #define TZ_STEP_MIN 15
 #define TZ_COUNT    ((MACHINE_TZ_MAX_MINUTES - MACHINE_TZ_MIN_MINUTES) / TZ_STEP_MIN + 1)
 
@@ -37,11 +35,6 @@ static EXT_RAM_BSS_ATTR struct {
     lv_timer_t *poll;
     uint32_t ms[MACHINE_TIMER_COUNT];
     bool changed[MACHINE_TIMER_COUNT];
-    /* the machine's settings under the timers (hmi_machine_t.params) */
-    uint8_t n_par;
-    lv_obj_t *pbox[HMI_MC_PARAMS], *pval[HMI_MC_PARAMS];
-    double pv[HMI_MC_PARAMS];
-    bool pchanged[HMI_MC_PARAMS];
     bool dirty;
 } s_tm;
 
@@ -99,51 +92,6 @@ static void timer_cb(lv_event_t *e)
                (void *)(intptr_t)i);
 }
 
-/* ---- The machine's settings (hmi_machine_t.params) ---- */
-
-static const hmi_mc_param_t *par(int i)
-{
-    const hmi_machine_t *mc = hmi_machine();
-    return mc && i < s_tm.n_par ? &mc->params[i] : NULL;
-}
-
-static void par_show(int i)
-{
-    const hmi_mc_param_t *p = par(i);
-    if (p == NULL) {
-        return;
-    }
-    char t[24];
-    snprintf(t, sizeof(t), "%.*f", p->decimals, s_tm.pv[i]);
-    hmi_set_text(s_tm.pval[i], t);
-    hmi_field_style(s_tm.pbox[i], s_tm.pval[i], s_tm.pchanged[i] ? HMI_FIELD_CHANGED : HMI_FIELD_EDIT);
-}
-
-static void par_set_cb(double value, void *user)
-{
-    const int i = (int)(intptr_t)user;
-    if (s_tm.poll == NULL) {
-        return;
-    }
-    if (value != s_tm.pv[i]) {
-        s_tm.pv[i] = value;
-        s_tm.pchanged[i] = true;
-        s_tm.dirty = true;
-    }
-    par_show(i);
-    unsaved_show();
-}
-
-static void par_cb(lv_event_t *e)
-{
-    const int i = (int)(intptr_t)lv_event_get_user_data(e);
-    const hmi_mc_param_t *p = par(i);
-    if (p) {
-        hmi_keypad(p->name, p->unit ? p->unit : "", s_tm.pv[i], p->min, p->max, p->decimals, par_set_cb,
-                   (void *)(intptr_t)i);
-    }
-}
-
 static void save_cb(lv_event_t *e)
 {
     (void)e;
@@ -151,25 +99,10 @@ static void save_cb(lv_event_t *e)
         hmi_set_text(s_tm.message, "Saving the timers failed: see the console log.");
         return;
     }
-    for (int i = 0; i < s_tm.n_par; i++) {
-        const hmi_mc_param_t *p = par(i);
-        if (s_tm.pchanged[i] && p && !p->set(s_tm.pv[i])) {
-            char t[80];
-            snprintf(t, sizeof(t), "Saving \"%s\" failed: see the console log.", p->name);
-            hmi_set_text(s_tm.message, t);
-            return;
-        }
-    }
     s_tm.dirty = false;
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         s_tm.changed[i] = false;
         value_show(i);
-    }
-    for (int i = 0; i < s_tm.n_par; i++) {
-        const hmi_mc_param_t *p = par(i);
-        s_tm.pchanged[i] = false;
-        s_tm.pv[i] = p ? p->get() : 0;
-        par_show(i);
     }
     unsaved_show();
 }
@@ -186,27 +119,11 @@ static void timers_card(lv_obj_t *body)
     lv_obj_t *rows = hmi_box(c, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_width(rows, LV_PCT(100));
     lv_obj_set_flex_grow(rows, 1);
-    /* Up to FIT_ROWS rows share the card's height; more (the machine's settings under the timers)
-     * keep ROW_FIX_H each and the list scrolls. */
-    const bool scroll = MACHINE_TIMER_COUNT + s_tm.n_par > FIT_ROWS;
-    if (scroll) {
-        hmi_scroll_area(rows);
-        lv_obj_set_scrollbar_mode(rows, LV_SCROLLBAR_MODE_ON); /* thin bar: there is more below */
-        lv_obj_set_style_width(rows, 4, LV_PART_SCROLLBAR);
-        lv_obj_set_style_radius(rows, 2, LV_PART_SCROLLBAR);
-        lv_obj_set_style_bg_color(rows, lv_color_black(), LV_PART_SCROLLBAR);
-        lv_obj_set_style_bg_opa(rows, LV_OPA_30, LV_PART_SCROLLBAR);
-        lv_obj_set_style_pad_right(rows, 8, 0); /* the value boxes clear of the bar */
-    }
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         const machine_timer_def_t *d = machine_timer_def(i);
         lv_obj_t *r = hmi_box(rows, LV_FLEX_FLOW_ROW, 12);
         lv_obj_set_width(r, LV_PCT(100));
-        if (scroll) {
-            lv_obj_set_height(r, ROW_FIX_H);
-        } else {
-            lv_obj_set_flex_grow(r, 1);
-        }
+        lv_obj_set_flex_grow(r, 1);
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         hmi_divider_top(r);
 
@@ -227,36 +144,6 @@ static void timers_card(lv_obj_t *body)
         hmi_label(s_tm.box[i], "s", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
         lv_obj_add_event_cb(s_tm.box[i], timer_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         value_show(i);
-    }
-
-    /* The machine's own settings, in the same rows (no T number) */
-    for (int i = 0; i < s_tm.n_par; i++) {
-        const hmi_mc_param_t *p = par(i);
-        lv_obj_t *r = hmi_box(rows, LV_FLEX_FLOW_ROW, 12);
-        lv_obj_set_width(r, LV_PCT(100));
-        if (scroll) {
-            lv_obj_set_height(r, ROW_FIX_H);
-        } else {
-            lv_obj_set_flex_grow(r, 1);
-        }
-        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        hmi_divider_top(r);
-        lv_obj_set_width(hmi_label(r, "", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT_2), 40);
-        lv_obj_t *col = hmi_box(r, LV_FLEX_FLOW_COLUMN, 0);
-        lv_obj_set_flex_grow(col, 1);
-        hmi_label(col, p->name, HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
-        char t[48];
-        snprintf(t, sizeof(t), "Range %.*f \xE2\x80\x93 %.*f%s%s", p->decimals, p->min, p->decimals, p->max,
-                 p->unit && p->unit[0] ? " " : "", p->unit ? p->unit : "");
-        hmi_label(col, t, HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-        s_tm.pbox[i] = hmi_control(r, VALUE_W, 40);
-        lv_obj_set_flex_align(s_tm.pbox[i], LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_hor(s_tm.pbox[i], 12, 0);
-        lv_obj_set_style_pad_column(s_tm.pbox[i], 6, 0);
-        s_tm.pval[i] = hmi_label(s_tm.pbox[i], "", HMI_FS_LARGE, HMI_REGULAR, HMI_TEXT);
-        hmi_label(s_tm.pbox[i], p->unit ? p->unit : "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-        lv_obj_add_event_cb(s_tm.pbox[i], par_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        par_show(i);
     }
 }
 
@@ -460,11 +347,6 @@ void hmi_time_create(lv_obj_t *root, lv_obj_t *head)
     memset(&s_tm, 0, sizeof(s_tm));
     for (int i = 0; i < MACHINE_TIMER_COUNT; i++) {
         s_tm.ms[i] = machine_timer_ms(i);
-    }
-    const hmi_machine_t *mc = hmi_machine();
-    s_tm.n_par = mc && mc->params ? (mc->n_params < HMI_MC_PARAMS ? mc->n_params : HMI_MC_PARAMS) : 0;
-    for (int i = 0; i < s_tm.n_par; i++) {
-        s_tm.pv[i] = mc->params[i].get();
     }
 
     hmi_spacer(head);

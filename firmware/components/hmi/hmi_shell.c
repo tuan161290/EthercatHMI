@@ -447,6 +447,7 @@ static const struct {
     {"settings", HMI_PAGE_SETTINGS, -1},
     {"time", HMI_PAGE_SETTINGS, HMI_SET_TIME},
     {"servo", HMI_PAGE_SETTINGS, HMI_SET_SERVO},
+    {"measure", HMI_PAGE_SETTINGS, HMI_SET_MEASURE},
     {"ethercat", HMI_PAGE_SETTINGS, HMI_SET_ETHERCAT},
     {"system", HMI_PAGE_SETTINGS, HMI_SET_SYSTEM},
     {"network", HMI_PAGE_SETTINGS, HMI_SET_NETWORK},

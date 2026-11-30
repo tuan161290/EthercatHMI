@@ -7,7 +7,7 @@
  *        move there, wait T02, average N gauge readings
  *   -> on to the work position P05 (P01 when P05 is not taught)
  *   -> max height - min height <= tolerance: OK, else NG (and optional absolute limits)
- *   -> with a master stored and a master deviation set: every |Hn - Mn| <= deviation, else NG
+ *   -> with a master stored: |Hn - Mn| <= the master tolerance of Pn (0 = Pn not checked), else NG
  *
  * A master cycle (SEQ_REQ_MASTER) is the same run with a master part on the jig: its heights are
  * stored as M1..M4 (machine store key "rot_mst") instead of being judged or counted.
@@ -53,8 +53,8 @@ typedef struct {
     uint16_t version;
     uint8_t valid;         /*!< m[] holds a measured (or typed) master */
     uint8_t reserved;
-    int32_t dev;           /*!< Largest allowed |Hn - Mn|, 0.0001 mm; 0 = no master check */
     int32_t m[SEQ_POINTS]; /*!< Master heights at P01..P04, 0.0001 mm */
+    int32_t dev[SEQ_POINTS]; /*!< Largest allowed |Hn - Mn| per point, 0.0001 mm; 0 = that point not checked */
     int64_t when;          /*!< When it was measured, Unix time (0 = typed in or clock not set) */
 } seq_master_t;
 

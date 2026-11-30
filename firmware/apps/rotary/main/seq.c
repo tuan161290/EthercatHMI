@@ -39,7 +39,7 @@ static const char *TAG = "seq";
 #define CNT_KEY         "rot_cnt"
 #define MST_KEY         "rot_mst"
 #define CFG_VERSION     1
-#define MST_VERSION     1
+#define MST_VERSION     2       /* 1: one deviation for all points (taken over) */
 #define CNT_SAVE_EVERY  10      /* cycles between two saves of the counters */
 #define DEFAULT_UPR     10000u  /* units per revolution when the drive reports none (as hmi_axis.c) */
 #define ENABLE_TIMEOUT_MS 3000
@@ -180,18 +180,23 @@ esp_err_t seq_master_set(const seq_master_t *m)
     seq_master_t c = *m;
     c.version = MST_VERSION;
     c.valid = c.valid ? 1 : 0;
-    c.dev = c.dev < 0 ? 0 : c.dev;
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        c.dev[i] = c.dev[i] < 0 ? 0 : c.dev[i];
+    }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_master = c;
     xSemaphoreGive(s_lock);
     return machine_store_save(MST_KEY, &c, sizeof c);
 }
 
-/* The master check is on: a deviation is set. Without a stored master a cycle cannot start. */
+/* The master check is on: a master tolerance is set for at least one point. Without a stored master a cycle cannot start. */
 static bool master_on(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const bool on = s_master.dev > 0;
+    bool on = false;
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        on = on || s_master.dev[i] > 0;
+    }
     xSemaphoreGive(s_lock);
     return on;
 }
@@ -612,12 +617,16 @@ static void evaluate(void)
     /* Master: each height against the master part's height at the same position (user, 2026-11-30) */
     const seq_master_t m = s_master;
     uint8_t m_bad = 0;
-    s_pub.m_used = m.dev > 0 && m.valid;
+    bool m_on = false;
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        m_on = m_on || m.dev[i] > 0;
+    }
+    s_pub.m_used = m_on && m.valid;
     if (s_pub.m_used) {
         for (int i = 0; i < SEQ_POINTS; i++) {
             const int32_t d = s_pub.h[i] - m.m[i];
             s_pub.m_dev[i] = d;
-            if (d > m.dev || d < -m.dev) {
+            if (m.dev[i] > 0 && (d > m.dev[i] || d < -m.dev[i])) {
                 m_bad |= (uint8_t)(1u << i);
             }
         }
@@ -1034,12 +1043,13 @@ static void print_cfg(const seq_cfg_t *c)
     }
     seq_master_t m;
     seq_master_get(&m);
-    if (m.dev > 0) {
-        print_mm("master deviation (plus or minus) ", m.dev);
-        printf("\n");
-    } else {
-        printf("master check off\n");
+    printf("master tolerance (plus or minus, 0 = off):");
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        char l[16];
+        snprintf(l, sizeof l, " P%02d ", i + 1);
+        print_mm(l, m.dev[i]);
     }
+    printf("\n");
     if (m.valid) {
         for (int i = 0; i < SEQ_POINTS; i++) {
             char l[16];
@@ -1120,7 +1130,7 @@ static int cmd_cfg(int argc, char **argv)
         seq_master_t m;
         seq_master_get(&m);
         if (strcmp(v, "off") == 0) {
-            m.dev = 0;
+            memset(m.dev, 0, sizeof m.dev);
         } else if (strcmp(v, "clear") == 0) {
             m.valid = 0;
             memset(m.m, 0, sizeof m.m);
@@ -1133,8 +1143,20 @@ static int cmd_cfg(int argc, char **argv)
             }
             m.valid = 1;
             m.when = 0;
-        } else if (!(parse_mm(v, &m.dev) && m.dev > 0)) {
-            goto usage;
+        } else if (argc >= 3 + SEQ_POINTS) {
+            for (int i = 0; i < SEQ_POINTS; i++) { /* one tolerance per point */
+                if (!parse_mm(argv[3 + i], &m.dev[i]) || m.dev[i] < 0) {
+                    goto usage;
+                }
+            }
+        } else {
+            int32_t d;
+            if (!parse_mm(v, &d) || d <= 0) {
+                goto usage;
+            }
+            for (int i = 0; i < SEQ_POINTS; i++) { /* the same for every point */
+                m.dev[i] = d;
+            }
         }
         if (seq_master_set(&m) != ESP_OK) {
             printf("saved in RAM; the machine store will write it later\n");
@@ -1144,7 +1166,7 @@ static int cmd_cfg(int argc, char **argv)
     }
 usage:
     printf("seq cfg tol <mm> | samples <1-20> | gauge <id> | axis <name> | limits off|<lo mm> <hi mm>\n"
-           "seq cfg master <deviation mm>|off | master set <M1> <M2> <M3> <M4> (mm) | master clear\n"
+           "seq cfg master <tol mm> | <tol P01> <P02> <P03> <P04> | off | master set <M1> <M2> <M3> <M4> (mm) | master clear\n"
            "seq cfg home|hold|plc on|off\n");
     return 1;
 save:
@@ -1440,8 +1462,24 @@ void seq_start(void)
         s_cfg.flags &= (uint8_t)~SEQ_F_OLD_MASK;
     }
     seq_master_t m;
+    struct { /* version 1: one deviation for every point */
+        uint16_t version;
+        uint8_t valid, reserved;
+        int32_t dev;
+        int32_t m[SEQ_POINTS];
+        int64_t when;
+    } m1;
     if (machine_store_load(MST_KEY, &m, sizeof m) == ESP_OK && m.version == MST_VERSION) {
         s_master = m;
+    } else if (machine_store_load(MST_KEY, &m1, sizeof m1) == ESP_OK && m1.version == 1) {
+        memset(&s_master, 0, sizeof s_master);
+        s_master.version = MST_VERSION;
+        s_master.valid = m1.valid;
+        memcpy(s_master.m, m1.m, sizeof s_master.m);
+        s_master.when = m1.when;
+        for (int i = 0; i < SEQ_POINTS; i++) {
+            s_master.dev[i] = m1.dev;
+        }
     } else {
         memset(&s_master, 0, sizeof s_master); /* no master, check off: cycles as before */
         s_master.version = MST_VERSION;

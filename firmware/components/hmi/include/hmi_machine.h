@@ -84,7 +84,7 @@ typedef enum {
     HMI_MC_CMD_MASTER,   /*!< Measure the master part (only if hmi_machine_t.master_text is set) */
 } hmi_mc_cmd_t;
 
-/** A numeric setting of the machine shown on Settings > Time under the timers, stored with its Save. */
+/** A numeric setting of the machine, shown on Settings > Measuring and stored with its Save. */
 typedef struct {
     const char *name;          /*!< "Readings averaged" */
     const char *unit;          /*!< "" for a plain number */
@@ -92,9 +92,10 @@ typedef struct {
     uint8_t decimals;
     double (*get)(void);
     bool (*set)(double value); /*!< Store it; false if that failed */
+    const char *group;         /*!< Card it is shown in ("Tolerances"); NULL = "Settings". At most 3 cards */
 } hmi_mc_param_t;
 
-#define HMI_MC_PARAMS 4 /* at most; with more than one the Time page's timer list scrolls */
+#define HMI_MC_PARAMS 16 /* at most; a card whose rows do not fit scrolls */
 
 /** One IO point of the machine's IO list. */
 typedef struct {
@@ -127,9 +128,11 @@ typedef struct {
      *  the point instead of going back over every turn made */
     bool teach_endless;
 
-    /* ---- Settings > Time: settings under the timers (at most HMI_MC_PARAMS) ---- */
+    /* ---- Settings > Measuring: the machine's own settings (at most HMI_MC_PARAMS; none = no tile) ---- */
     uint8_t n_params;
     const hmi_mc_param_t *params;
+    const char *params_title;   /*!< Tile and page title; NULL = "Measuring" */
+    const char *params_caption; /*!< Tile caption, two short lines at most */
 
     /* ---- IO monitor (n_in = n_out = 0: the EtherCAT couplers as before) ---- */
     const char *io_source;   /*!< Caption, e.g. "PLC XBM-DN32S" */

@@ -5,6 +5,7 @@
 
 #include "app_hmi.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -147,7 +148,11 @@ static void status_cb(hmi_mc_status_t *o)
 
     seq_master_t m;
     seq_master_get(&m);
-    const bool m_on = m.dev > 0;
+    bool m_on = false, m_same = true; /* some point checked; every point the same tolerance */
+    for (int i = 0; i < SEQ_POINTS; i++) {
+        m_on = m_on || m.dev[i] > 0;
+        m_same = m_same && m.dev[i] == m.dev[0];
+    }
 
     /* Each height minus the master's at its position: of the finished cycle as judged, else live */
     const bool done = s.result == RIO_RESULT_OK || s.result == RIO_RESULT_NG;
@@ -162,7 +167,7 @@ static void status_cb(hmi_mc_status_t *o)
         m_show = true;
         for (int i = 0; i < SEQ_POINTS; i++) {
             m_dev[i] = s.h[i] - m.m[i];
-            if (s.h_valid[i] && (m_dev[i] > m.dev || m_dev[i] < -m.dev)) {
+            if (s.h_valid[i] && m.dev[i] > 0 && (m_dev[i] > m.dev[i] || m_dev[i] < -m.dev[i])) {
                 m_bad |= (uint8_t)(1u << i);
             }
         }
@@ -187,7 +192,7 @@ static void status_cb(hmi_mc_status_t *o)
                      first + 1);
         } else if (first >= 0) {
             sdev_text(s.m_dev[first], a, sizeof(a));
-            mm_text(m.dev, b, sizeof(b));
+            mm_text(m.dev[first], b, sizeof(b));
             fit(o->result_detail, sizeof(o->result_detail), "P%02d %s mm vs master (\xC2\xB1%s)", first + 1, a, b);
         } else {
             fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s %s %s mm", a, dh_bad ? ">" : "\xE2\x89\xA4",
@@ -270,15 +275,20 @@ static void status_cb(hmi_mc_status_t *o)
     } else {
         d->tone = HMI_MC_TONE_DIM;
     }
-    /* Tolerance; with the master check, the master deviation in small beside it */
+    /* Tolerance; with the master check, the master tolerance in small beside it ("per P" when the
+     * points have different ones: Settings > Measuring lists them) */
     hmi_mc_value_t *t = &o->values[SEQ_POINTS + 1];
     mm_text(cfg.tol, t->value, sizeof(t->value));
     t->unit[0] = '\0';
     t->tone = HMI_MC_TONE_NORMAL;
     if (m_on) {
-        mm_text(m.dev, b, sizeof(b));
         snprintf(t->name, sizeof(t->name), "Tol. \xC2\xB7 master");
-        fit(t->unit, sizeof(t->unit), "\xC2\xB1%s", b);
+        if (m_same) {
+            mm_text(m.dev[0], b, sizeof(b));
+            fit(t->unit, sizeof(t->unit), "\xC2\xB1%s", b);
+        } else {
+            snprintf(t->unit, sizeof(t->unit), "per P");
+        }
         t->tone = m.valid ? HMI_MC_TONE_NORMAL : HMI_MC_TONE_BAD; /* no master stored yet */
     } else {
         snprintf(t->name, sizeof(t->name), "Tolerance");
@@ -326,7 +336,7 @@ static bool io_force_cb(bool on, uint32_t out, char *why, size_t len)
     return seq_force_outputs(on, (uint16_t)out, why, len);
 }
 
-/* Settings > Time, under T02 "Dwell before reading": readings averaged per check position. */
+/* Settings > Measuring: readings averaged per check position (T02 "Dwell before reading" is on Time). */
 static double samples_get(void)
 {
     seq_cfg_t c;
@@ -343,7 +353,7 @@ static bool samples_set(double v)
     return true;
 }
 
-/* The tolerance (max - min) and the master deviation, in mm with 3 decimals (stored in 0.0001 mm) */
+/* Settings > Measuring. Lengths in mm on the screen, 0.0001 mm in the settings. */
 static double tol_get(void)
 {
     seq_cfg_t c;
@@ -360,26 +370,65 @@ static bool tol_set(double v)
     return true;
 }
 
-static double mdev_get(void)
+/* Master tolerance of point i: largest allowed |Hi - Mi|, 0 = point not checked */
+static double mtol_get(int i)
 {
     seq_master_t m;
     seq_master_get(&m);
-    return m.dev / 10000.0;
+    return m.dev[i] / 10000.0;
 }
 
-static bool mdev_set(double v)
+static bool mtol_set(int i, double v)
 {
     seq_master_t m;
     seq_master_get(&m);
-    m.dev = (int32_t)(v * 10000.0 + 0.5);
+    m.dev[i] = (int32_t)(v * 10000.0 + 0.5);
     (void)seq_master_set(&m);
     return true;
 }
 
+/* Master height Mi; NAN (a dash) while no master is stored. Typing one stores the master as it is. */
+static double mval_get(int i)
+{
+    seq_master_t m;
+    seq_master_get(&m);
+    return m.valid ? m.m[i] / 10000.0 : NAN;
+}
+
+static bool mval_set(int i, double v)
+{
+    seq_master_t m;
+    seq_master_get(&m);
+    m.m[i] = (int32_t)(v * 10000.0 + (v < 0 ? -0.5 : 0.5));
+    m.valid = 1;
+    m.when = 0; /* typed in, not measured */
+    (void)seq_master_set(&m);
+    return true;
+}
+
+#define POINT_FUNCS(n)                                                                                       \
+    static double mtol_get_##n(void) { return mtol_get(n); }                                                 \
+    static bool mtol_set_##n(double v) { return mtol_set(n, v); }                                            \
+    static double mval_get_##n(void) { return mval_get(n); }                                                 \
+    static bool mval_set_##n(double v) { return mval_set(n, v); }
+POINT_FUNCS(0)
+POINT_FUNCS(1)
+POINT_FUNCS(2)
+POINT_FUNCS(3)
+
+#define TOL "Tolerances"
+#define MST "Master part"
 static const hmi_mc_param_t s_params[] = {
-    {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
-    {"Tolerance (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, tol_get, tol_set},
-    {"Master deviation \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mdev_get, mdev_set},
+    {"Tolerance \xCE\x94H (max \xE2\x88\x92 min)", "mm", 0, 9.999, 3, tol_get, tol_set, TOL},
+    {"P01 vs master M1 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mtol_get_0, mtol_set_0, TOL},
+    {"P02 vs master M2 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mtol_get_1, mtol_set_1, TOL},
+    {"P03 vs master M3 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mtol_get_2, mtol_set_2, TOL},
+    {"P04 vs master M4 \xC2\xB1 (0 = off)", "mm", 0, 9.999, 3, mtol_get_3, mtol_set_3, TOL},
+    {"Readings averaged", "", 1, 20, 0, samples_get, samples_set, TOL},
+    {"M1 \xC2\xB7 master height at P01", "mm", -199.9999, 199.9999, 4, mval_get_0, mval_set_0, MST},
+    {"M2 \xC2\xB7 master height at P02", "mm", -199.9999, 199.9999, 4, mval_get_1, mval_set_1, MST},
+    {"M3 \xC2\xB7 master height at P03", "mm", -199.9999, 199.9999, 4, mval_get_2, mval_set_2, MST},
+    {"M4 \xC2\xB7 master height at P04", "mm", -199.9999, 199.9999, 4, mval_get_3, mval_set_3, MST},
 };
 
 static const hmi_machine_t s_machine = {
@@ -391,8 +440,8 @@ static const hmi_machine_t s_machine = {
                 "P05 (work position; P01 if P05 is not taught). Nothing is measured.",
     .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
                    "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
-                   "when a height differs from its master by more than the master deviation "
-                   "(Settings \xE2\x80\xBA Time).",
+                   "when a height differs from its master by more than that point's master "
+                   "tolerance (Settings \xE2\x80\xBA Measuring).",
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
@@ -401,6 +450,8 @@ static const hmi_machine_t s_machine = {
     .point_names = s_point_names,
     .n_params = sizeof(s_params) / sizeof(s_params[0]),
     .params = s_params,
+    .params_title = "Measuring",
+    .params_caption = "Tolerances, master part, readings",
     .io_source = "PLC XBM-DN32S",
     .n_in = 16,
     .n_out = 16,

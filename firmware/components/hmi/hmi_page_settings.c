@@ -1,7 +1,8 @@
 /*
  * Settings: one tile per settings page with the user level it needs (tiles instead of the
  * mockup's rows, user 2026-10-11: easier to hit on the touch screen). Built: Time
- * (hmi_page_time.c), Servo (hmi_page_servo.c), EtherCAT (hmi_page_ethercat.c), Network
+ * (hmi_page_time.c), Servo (hmi_page_servo.c), Measuring (hmi_page_measure.c, only with a machine
+ * that has settings), EtherCAT (hmi_page_ethercat.c), Network
  * (hmi_page_network.c), System (display settings and screen timeouts, here) and System info
  * (hmi_page_info.c). Recipe, User & password, Maintenance and Backup / restore have no mockup yet
  * and open a placeholder. Sub-pages keep Settings selected on the rail and show the
@@ -29,6 +30,7 @@ typedef enum {
     SUB_LIST = -1,
     SUB_TIME = HMI_SET_TIME,
     SUB_SERVO = HMI_SET_SERVO,
+    SUB_MEASURE = HMI_SET_MEASURE,
     SUB_RECIPE = HMI_SET_RECIPE,
     SUB_USERS = HMI_SET_USERS,
     SUB_MAINTENANCE = HMI_SET_MAINTENANCE,
@@ -49,6 +51,7 @@ static const struct {
 } s_subs[SUB_COUNT] = {
     [SUB_TIME] = {"Time", "Time", "Timers, date and clock", "Engineer", HMI_ICON_CLOCK},
     [SUB_SERVO] = {"Servo", "Servo", "Speed, limits and homing per axis", "Engineer", HMI_ICON_GAUGE},
+    [SUB_MEASURE] = {"Measuring", "Measuring", "Tolerances and other machine settings", "Engineer", HMI_ICON_CHECK},
     [SUB_RECIPE] = {"Recipe", "Recipe", "Products and their parameters", "Operator", HMI_ICON_DOCUMENT},
     [SUB_USERS] = {"Users", "User & password", "Login and access levels", "Admin", HMI_ICON_USER},
     [SUB_MAINTENANCE] = {"Maintenance", "Maintenance", "Run hours and service", "Engineer", HMI_ICON_WRENCH},
@@ -122,6 +125,13 @@ static void divider_top(lv_obj_t *obj)
     lv_obj_set_style_border_opa(obj, HMI_STROKE_OPA, 0);
 }
 
+/* Tile and breadcrumb title; Measuring takes the machine's name for it */
+static const char *sub_title(sub_t sub)
+{
+    const hmi_machine_t *mc = hmi_machine();
+    return sub == SUB_MEASURE && mc && mc->params_title ? mc->params_title : s_subs[sub].title;
+}
+
 /** "Settings › Page" in the page title row; "Settings" goes back to the list. */
 static lv_obj_t *crumb_create(lv_obj_t *root, sub_t sub)
 {
@@ -141,7 +151,7 @@ static lv_obj_t *crumb_create(lv_obj_t *root, sub_t sub)
     hmi_label(back, "Settings", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_TEXT_2);
 
     hmi_icon(row, HMI_ICON_CHEVRON_RIGHT, 24, HMI_TEXT_2);
-    hmi_label(row, s_subs[sub].crumb, HMI_TITLE_PX, HMI_SEMIBOLD, HMI_TEXT);
+    hmi_label(row, sub == SUB_MEASURE ? sub_title(sub) : s_subs[sub].crumb, HMI_TITLE_PX, HMI_SEMIBOLD, HMI_TEXT);
     return row;
 }
 
@@ -149,11 +159,11 @@ static lv_obj_t *crumb_create(lv_obj_t *root, sub_t sub)
 
 static bool built(sub_t sub)
 {
-    return sub == SUB_TIME || sub == SUB_SERVO || sub == SUB_SYSTEM || sub == SUB_ETHERCAT || sub == SUB_NETWORK ||
+    return sub == SUB_TIME || sub == SUB_SERVO || sub == SUB_MEASURE || sub == SUB_SYSTEM || sub == SUB_ETHERCAT || sub == SUB_NETWORK ||
            sub == SUB_INFO;
 }
 
-static void tile_create(lv_obj_t *grid, sub_t sub)
+static void tile_create(lv_obj_t *grid, sub_t sub, int cell)
 {
     const bool on = built(sub);
     lv_obj_t *t = hmi_box(grid, LV_FLEX_FLOW_COLUMN, 4);
@@ -161,8 +171,7 @@ static void tile_create(lv_obj_t *grid, sub_t sub)
     lv_obj_add_style(t, &hmi_st_card, 0);
     lv_obj_add_style(t, &hmi_st_pressed, LV_STATE_PRESSED);
     lv_obj_set_style_pad_all(t, 12, 0);
-    lv_obj_set_grid_cell(t, LV_GRID_ALIGN_STRETCH, (int32_t)sub % TILE_COLS, 1, LV_GRID_ALIGN_STRETCH,
-                         (int32_t)sub / TILE_COLS, 1);
+    lv_obj_set_grid_cell(t, LV_GRID_ALIGN_STRETCH, cell % TILE_COLS, 1, LV_GRID_ALIGN_STRETCH, cell / TILE_COLS, 1);
     lv_obj_add_event_cb(t, go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)sub);
 
     lv_obj_t *top = hmi_box(t, LV_FLEX_FLOW_ROW, 0);
@@ -177,9 +186,11 @@ static void tile_create(lv_obj_t *grid, sub_t sub)
     hmi_icon(icon, s_subs[sub].icon, 26, on ? HMI_ACCENT : HMI_TEXT_2);
     level_pill(top, s_subs[sub].level);
 
-    lv_obj_t *title = hmi_label(t, s_subs[sub].title, HMI_FS_LARGE, HMI_SEMIBOLD, on ? HMI_TEXT : HMI_TEXT_2);
+    lv_obj_t *title = hmi_label(t, sub_title(sub), HMI_FS_LARGE, HMI_SEMIBOLD, on ? HMI_TEXT : HMI_TEXT_2);
     lv_obj_set_style_pad_top(title, 6, 0);
-    lv_obj_t *cap = hmi_label(t, s_subs[sub].caption, HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    const hmi_machine_t *mc = hmi_machine();
+    lv_obj_t *cap = hmi_label(t, sub == SUB_MEASURE && mc && mc->params_caption ? mc->params_caption : s_subs[sub].caption,
+                              HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_width(cap, LV_PCT(100));
 }
 
@@ -196,8 +207,12 @@ static void list_create(lv_obj_t *root)
     lv_obj_set_grid_dsc_array(grid, cols, rows);
     lv_obj_set_style_pad_row(grid, TILE_GAP, 0);
     lv_obj_set_style_pad_column(grid, TILE_GAP, 0);
+    int cell = 0;
     for (int i = 0; i < SUB_COUNT; i++) {
-        tile_create(grid, (sub_t)i);
+        if (i == SUB_MEASURE && !hmi_measure_available()) {
+            continue; /* no machine settings: no tile */
+        }
+        tile_create(grid, (sub_t)i, cell++);
     }
 }
 
@@ -545,6 +560,8 @@ static void show(sub_t sub)
         hmi_time_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_SERVO) {
         hmi_servo_create(s_root, crumb_create(s_root, sub));
+    } else if (sub == SUB_MEASURE) {
+        hmi_measure_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_NETWORK) {
         hmi_network_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_INFO) {

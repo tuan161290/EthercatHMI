@@ -80,36 +80,9 @@ static bool open_dropdown(lv_obj_t *obj)
     return false;
 }
 
-/* The first label that reads `text`, or NULL. */
-static lv_obj_t *find_text(lv_obj_t *obj, const char *text)
-{
-    if (lv_obj_check_type(obj, &lv_label_class) && strcmp(lv_label_get_text(obj), text) == 0) {
-        return obj;
-    }
-    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
-        lv_obj_t *f = find_text(lv_obj_get_child(obj, i), text);
-        if (f) {
-            return f;
-        }
-    }
-    return NULL;
-}
-
-/* Scenes: a page with something done on it. interp_run and dropdown are on Manual > Interpolation
- * (CONFIG_ECAT_PATH); time_end is Settings > Time scrolled to the machine's last setting. */
+/* Scenes: a page with something done on it. Both are on Manual > Interpolation (CONFIG_ECAT_PATH). */
 static bool scene(const char *name)
 {
-    if (strcmp(name, "time_end") == 0) {
-        hmi_open_page("time");
-        pump(300);
-        lv_obj_t *l = find_text(lv_screen_active(), "Readings averaged");
-        lv_obj_t *rows = l ? lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(l))) : NULL;
-        if (rows) {
-            lv_obj_scroll_to_y(rows, LV_COORD_MAX, LV_ANIM_OFF);
-        }
-        pump(300);
-        return true;
-    }
 #if CONFIG_ECAT_PATH
     lv_obj_t *scr = lv_screen_active();
     if (strcmp(name, "interp_run") == 0) {

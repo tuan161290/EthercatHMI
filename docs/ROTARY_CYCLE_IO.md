@@ -43,7 +43,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | 5. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
 | — | Lặp lại bước 3–5 cho P01, P02, P03, P04 | | |
 | 6. Về vị trí làm việc | PP tới P05 (P01 nếu chưa teach P05) | | |
-| 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên], và nếu bật so sánh master thì mọi \|Hn − Mn\| ≤ sai lệch master. Ngược lại là **NG** | → bước 0 | — |
+| 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên], và nếu bật so sánh master thì \|Hn − Mn\| ≤ dung sai master của Pn (điểm nào đặt 0 thì không xét). Ngược lại là **NG** | → bước 0 | — |
 
 Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
 
@@ -87,9 +87,11 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - **Đo master:** đặt chi tiết master lên jig, bấm **Master** trên trang Main (hàng dưới cùng, cạnh Counters 0) rồi xác nhận, hoặc `seq master`. Máy chạy như một chu trình (P01 → P04 → vị trí làm việc) và lưu H1–H4 thành M1–M4 (machine store, khóa `rot_mst`, giữ qua reset). Không đánh giá OK/NG, không cộng bộ đếm, đèn OK/NG và còi không bật. Trang Main hiện "Master · P0n · …" trong lúc chạy, kết quả cuối là "Master", thẻ độ cao đổi tên thành M1–M4.
 - Điều kiện chạy như START: ở Auto, máy Ready. Riêng lý do "No master: measure the master part" thì vẫn cho chạy master.
 - Dừng (Stop, EMG) hoặc có alarm giữa chừng thì không lưu gì, master cũ giữ nguyên.
-- **Sai lệch master** (Settings › Time, dòng "Master deviation ± (0 = off)", hoặc `seq cfg master <mm>`): 0 là tắt so sánh, như trước. Khác 0 thì mỗi chu trình NG khi có một \|Hn − Mn\| lớn hơn giá trị này.
-- Khi đã bật sai lệch mà chưa có master, máy báo Not ready "No master: measure the master part" và không cho start.
-- Trên trang Main khi so sánh đang bật: tiêu đề thẻ là "Heights, vs master (mm)", dòng chữ nhỏ của mỗi thẻ ghi độ lệch so với master ("H3 max · +0.06"), thẻ đỏ khi lệch quá. Thẻ thứ sáu là "Tol. · master" với dung sai ΔH và ± sai lệch master. Dòng dưới kết quả NG cho biết vị trí lệch, ví dụ "P03 -0.10 mm vs master (±0.05)".
+- **Dung sai master, riêng cho từng điểm** (từ 2026-11-30, thay cho một giá trị chung): Settings › Measuring, các dòng "P01 vs master M1 ± (0 = off)" … "P04 vs master M4", hoặc `seq cfg master <P01> <P02> <P03> <P04>` (mm), hay `seq cfg master <mm>` để đặt cùng một giá trị cho cả bốn điểm.
+  - Chu trình NG khi một điểm Pn có \|Hn − Mn\| lớn hơn dung sai master của Pn. Điểm đặt 0 thì không so với master. Cả bốn điểm bằng 0 thì tắt so sánh, như trước.
+  - Giá trị chung của firmware trước (một số cho mọi điểm) được tự chuyển thành cùng giá trị đó cho cả bốn điểm (machine store `rot_mst` phiên bản 2).
+- Khi đã bật dung sai master mà chưa có master, máy báo Not ready "No master: measure the master part" và không cho start.
+- Trên trang Main khi so sánh đang bật: tiêu đề thẻ là "Heights, vs master (mm)", dòng chữ nhỏ của mỗi thẻ ghi độ lệch so với master ("H3 max · +0.06"), thẻ đỏ khi lệch quá. Thẻ thứ sáu là "Tol. · master" với dung sai ΔH và ± dung sai master khi bốn điểm cùng giá trị, hoặc "per P" khi khác nhau. Dòng dưới kết quả NG cho biết vị trí lệch và dung sai của điểm đó, ví dụ "P03 -0.10 mm vs master (±0.05)".
 - Console `seq` in thêm "minus master" (Hn − Mn) cho mỗi Hn, có "(over)" khi lệch quá. `seq cfg` in M1–M4 và giờ đo.
 - Thử trên board ngày 2026-11-30 (không có chi tiết, đầu đo đọc cố định −15,4000 mm, tạm `home off` vì bàn thử chưa có cảm biến gốc):
   - Bật sai lệch 0,05 mm khi chưa có master: Not ready "No master: measure the master part".
@@ -98,6 +100,13 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
   - Đặt tay M3 = −15,3000 (`seq cfg master set`): chu trình NG "off the master", H3 lệch −0,1000 (over), đèn NG sáng. Trang Main hiện đúng như mô tả ở trên.
   - Master còn nguyên sau khi reset board. `seq stop` giữa chu trình master: kết quả ABORTED, master không đổi.
   - Sau khi thử đã xóa master, tắt so sánh (`seq cfg master clear`, `seq cfg master off`) và bật lại `home on`.
+- Thử dung sai riêng từng điểm trên board ngày 2026-11-30 (có chi tiết dưới đầu đo, tạm `home off` và dung sai ΔH 1 mm để chỉ phần master quyết định):
+  - Master đặt tay = độ cao vừa đo, riêng M3 cộng thêm 0,08 mm. H3 − M3 đo được khoảng −0,079 mm.
+  - Dung sai master 0,05 / 0,05 / 0,05 / 0,05: NG, H3 "(over)".
+  - 0,05 / 0,05 / 0,10 / 0,05: OK.
+  - 0,05 / 0,05 / 0 / 0,05 (P03 không xét): OK.
+  - Ảnh chụp từ board: trang Settings › Measuring hiện đủ hai thẻ; trang Main hiện "per P" khi các điểm khác dung sai.
+  - Sau khi thử đã trả lại cài đặt của bạn, đọc từ log của machine store: dung sai ΔH 0,2 mm, master M1–M4 = −15,4000 mm, dung sai master 0,2 mm cho cả bốn điểm, `home on`. Chỉ mất giờ đo của master (13:56), vì giá trị được nhập lại bằng `seq cfg master set`. Bốn chu trình thử được cộng vào bộ đếm (2 OK, 2 NG).
 
 **Alarm:**
 - Trục dừng (quick stop với R01 và R07), kết quả ERROR.
@@ -131,16 +140,21 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | T07 | Thời gian tối đa homing | 30000 ms | 1000–60000 |
 | T08 | Thời gian tối đa chờ một lần đọc mới | 2000 ms | 200–10000 |
 
-**Cài đặt** (console `seq cfg`, lưu trong machine store; trên HMI có "Readings averaged", "Tolerance (max − min)" và "Master deviation ± (0 = off)" ở Settings › Time, dưới T08; danh sách cuộn khi không đủ chỗ):
+**Cài đặt** (console `seq cfg`, lưu trong machine store). Trên HMI, ô **Settings › Measuring** (từ 2026-11-30; trước đó các dòng này nằm dưới timer ở Settings › Time) có hai thẻ:
+- **Tolerances:** "Tolerance ΔH (max − min)", dung sai master của P01–P04, "Readings averaged".
+- **Master part:** M1–M4. Sửa tay được; khi chưa có master thì hiện "—". Sau một chu trình master, các giá trị mới hiện ngay.
+- Sửa bằng bàn phím số, lưu bằng nút Save.
+
+Các lệnh console:
 
 | Lệnh | Mặc định | Ý nghĩa |
 |---|---|---|
-| `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết. Cũng đặt được trên Settings › Time |
-| `seq cfg master <mm>` / `off` | off | Sai lệch tối đa \|Hn − Mn\| so với master. Cũng đặt được trên Settings › Time (0 = off) |
+| `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết. Cũng đặt được trên Settings › Measuring |
+| `seq cfg master <mm>` / `<P01> <P02> <P03> <P04>` / `off` | off | Dung sai master: \|Hn − Mn\| tối đa, một giá trị cho cả bốn điểm hoặc riêng từng điểm (0 = điểm đó không xét). Cũng đặt được trên Settings › Measuring |
 | `seq cfg master set <M1> <M2> <M3> <M4>` | — | Nhập tay độ cao master (mm), thay cho đo master |
 | `seq cfg master clear` | — | Xóa master đã lưu |
 | `seq cfg limits <dưới> <trên>` / `off` | off | Giới hạn tuyệt đối cho từng Hn |
-| `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí. Cũng đặt được trên Settings › Time, dòng "Readings averaged" dưới T08, lưu bằng nút Save |
+| `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí. Cũng đặt được trên Settings › Measuring |
 | `seq cfg gauge <id>` | 00 | ID amplifier trên DL-RS1A |
 | `seq cfg axis <tên>` | AX1 | Trục xoay |
 | `seq cfg home on\|off` | on | Homing trước chu trình đầu tiên |
