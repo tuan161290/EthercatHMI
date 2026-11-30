@@ -31,7 +31,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 
 | Bước | Việc | Điều kiện đi tiếp | Lỗi |
 |---|---|---|---|
-| 0. Sẵn sàng | Trang Main báo Ready. Thiếu điều kiện thì trang Main và console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
+| 0. Sẵn sàng | Trang Main báo Ready. Thiếu điều kiện thì trang Main và console `seq` cho biết lý do | Hai nút start (T01), nút START trên Main (chỉ ở Auto), hoặc `seq start` | — |
 | 1. Servo on | Xóa lỗi cũ của trục, ENABLE | Operation enabled | R02 sau 3 s |
 | 2. Homing | Chỉ lần đầu sau khi bật máy, khi `home on`, theo phương pháp đặt trong driver (0x6098) | Homed | R04 sau T07 |
 | 3. Quay đến Pn | Lệnh PP đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |

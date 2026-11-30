@@ -85,6 +85,7 @@ typedef enum {
     SEQ_REQ_AUTO,
     SEQ_REQ_MANUAL,       /*!< Refused while a cycle runs */
     SEQ_REQ_COUNT_RESET,
+    SEQ_REQ_START,        /*!< Start from the HMI (as the two start buttons): Auto and ready only */
     SEQ_REQ_ORG,          /*!< Return to origin: servo on, homing (if set), back to P01. Idle only */
 } seq_req_t;
 

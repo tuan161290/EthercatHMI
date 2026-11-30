@@ -461,6 +461,7 @@ static void start_cycle(void)
     s_buzz_until = 0;
     s_force_out = -1;
     s_org = false;
+    s_req_stop = false; /* a Stop pressed while idle must not end this cycle */
     const ecat_axis_status_t *a = axis();
     if (a->error != ECAT_AXERR_NONE) {
         axis_simple(ECAT_AXIS_RESET); /* clear a stale error (for example a jog time-out) */
@@ -476,6 +477,7 @@ static void start_org(void)
     s_cycle_t0 = now_us();
     s_force_out = -1;
     s_org = true;
+    s_req_stop = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_pub.point = 0;
     xSemaphoreGive(s_lock);
@@ -1205,6 +1207,27 @@ bool seq_request(seq_req_t req, char *why, size_t why_len)
         xSemaphoreGive(s_lock);
         counters_save();
         return true;
+    case SEQ_REQ_START: {
+        uint8_t st;
+        char nr[sizeof s_pub.not_ready];
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        st = s_pub.state;
+        strlcpy(nr, s_pub.not_ready, sizeof nr);
+        xSemaphoreGive(s_lock);
+        if (!s_auto) {
+            set_why(why, why_len, "Switch to Auto first.");
+        } else if (st == SEQ_ST_RUNNING || st == SEQ_ST_STOPPING) {
+            set_why(why, why_len, "A cycle is running.");
+        } else if (st == SEQ_ST_ALARM) {
+            set_why(why, why_len, "Reset the alarm first.");
+        } else if (st == SEQ_ST_NOT_READY) {
+            set_why(why, why_len, nr[0] ? nr : "The machine is not ready.");
+        } else {
+            s_req_start = true; /* as the two start buttons; checked again by the task */
+            return true;
+        }
+        return false;
+    }
     case SEQ_REQ_ORG: {
         char w[sizeof s_pub.org_why];
         xSemaphoreTake(s_lock, portMAX_DELAY);

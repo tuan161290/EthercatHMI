@@ -106,7 +106,7 @@ static void status_cb(hmi_mc_status_t *o)
         o->cycle_ms = s.elapsed_ms;
         break;
     case SEQ_ST_READY:
-        snprintf(o->step, sizeof(o->step), "Press both start buttons");
+        snprintf(o->step, sizeof(o->step), "Press START or both start buttons");
         o->cycle_ms = s.cycle_ms;
         break;
     case SEQ_ST_ALARM:
@@ -199,9 +199,7 @@ static void status_cb(hmi_mc_status_t *o)
 static bool command_cb(hmi_mc_cmd_t cmd, char *why, size_t len)
 {
     switch (cmd) {
-    case HMI_MC_CMD_START:
-        snprintf(why, len, "Press both start buttons on the machine.");
-        return false;
+    case HMI_MC_CMD_START: return seq_request(SEQ_REQ_START, why, len);
     case HMI_MC_CMD_STOP: return seq_request(SEQ_REQ_STOP, why, len);
     case HMI_MC_CMD_RESET: return seq_request(SEQ_REQ_RESET, why, len);
     case HMI_MC_CMD_AUTO: return seq_request(SEQ_REQ_AUTO, why, len);
@@ -260,7 +258,7 @@ static const hmi_mc_param_t s_params[] = {
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
-    .screen_start = false,
+    .screen_start = true, /* START on Main as well as the two buttons on the machine (user, 2026-11-30) */
     .start_hint = "Start: press both start buttons on the machine",
     .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
                 "P01 (load position). Nothing is measured.",

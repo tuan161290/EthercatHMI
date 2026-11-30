@@ -35,7 +35,7 @@ static void status_cb(hmi_mc_status_t *o)
 {
     o->state = HMI_MC_READY;
     o->auto_mode = true;
-    snprintf(o->step, sizeof(o->step), "Press both start buttons");
+    snprintf(o->step, sizeof(o->step), "Press START or both start buttons");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
     snprintf(o->result_detail, sizeof(o->result_detail), "\xCE\x94H 0.03 > 0.02 mm");
@@ -106,7 +106,7 @@ static const hmi_mc_param_t s_params[] = {
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
-    .screen_start = false,
+    .screen_start = true,
     .start_hint = "Start: press both start buttons on the machine",
     .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
                 "P01 (load position). Nothing is measured.",
