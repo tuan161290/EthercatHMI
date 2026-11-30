@@ -11,7 +11,7 @@
 
 #ifdef CONFIG_ROTARY_PLC_BAUD
 
-static const char *const s_point_names[4] = {"CHECK 1 / LOAD", "CHECK 2", "CHECK 3", "CHECK 4"};
+static const char *const s_point_names[5] = {"CHECK 1", "CHECK 2", "CHECK 3", "CHECK 4", "WORK / LOAD"};
 
 static const hmi_io_ch_t s_in[16] = {
     {"P0000", "EMG (NC)"}, {"P0001", "Start button 1"}, {"P0002", "Start button 2"},
@@ -135,7 +135,7 @@ static const hmi_machine_t s_machine = {
     .screen_start = true,
     .start_hint = "Start: press both start buttons on the machine",
     .org_text = "AX1 switches on, homes with the drive's method (if homing is on) and goes back to "
-                "P01 (load position). Nothing is measured.",
+                "P05 (work position; P01 if P05 is not taught). Nothing is measured.",
     .master_text = "Put the master part on the jig. AX1 measures P01-P04 as in a cycle and stores the "
                    "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
                    "when a height differs from its master by more than the master deviation "
@@ -143,8 +143,8 @@ static const hmi_machine_t s_machine = {
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
-    .teach_title = "AX1 \xC2\xB7 4 check positions",
-    .n_points = 4,
+    .teach_title = "AX1 \xC2\xB7 checks + work",
+    .n_points = 5,
     .point_names = s_point_names,
     .teach_endless = true,
     .n_params = sizeof(s_params) / sizeof(s_params[0]),

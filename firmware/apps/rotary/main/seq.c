@@ -77,7 +77,7 @@ static const char *const s_step_text[] = {
     [ST_MOVE] = "Moving to check position",
     [ST_SETTLE] = "Settling",
     [ST_READ] = "Reading height",
-    [ST_RETURN] = "Back to P01",
+    [ST_RETURN] = "To work position",
     [ST_STOP] = "Stopping",
     [ST_ALARM] = "Alarm",
 };
@@ -522,7 +522,7 @@ static void start_cycle(bool master)
     go(ST_ENABLE);
 }
 
-/* ORG: servo on, homing (if set, also when already homed), back to P01 (if taught). */
+/* ORG: servo on, homing (if set, also when already homed), to the work position (if taught). */
 static void start_org(void)
 {
     s_cycle_t0 = now_us();
@@ -554,8 +554,8 @@ static void org_done(void)
 /* ------------------------------------------------------------------------------------------ */
 
 /*
- * The jig is round, so every move goes the cycle's way round (user, 2026-11-30): from P04 back to
- * P01 it turns on to P01 of the next turn instead of back. That needs the units of one jig turn,
+ * The jig is round, so every move goes the cycle's way round (user, 2026-11-30): from P04 to the
+ * work position it turns on into the next turn instead of back. That needs the units of one jig turn,
  * known when the axis' Unit is deg with a Distance/Rev (Settings > Servo); otherwise moves stay
  * plain absolute ones. The position then grows by one turn per cycle: past REHOME_TURNS a cycle
  * homes first (with home on), and near the end of the drive's 32-bit range R08 asks for ORG.
@@ -751,14 +751,21 @@ static void store_master(void)
              (long)m.m[3]);
 }
 
-/* After servo on and homing: a cycle goes to its first check position, ORG back to P01 (or ends
- * there when no point is taught). */
+/* The work (load) position: P05 when taught, else P01 (user, 2026-11-30: after homing the jig must
+ * go to its work position, a point of its own). */
+static int work_point(void)
+{
+    return s_pts.n_points > SEQ_WORK ? SEQ_WORK : 0;
+}
+
+/* After servo on and homing: a cycle goes to its first check position, ORG to the work position
+ * (or ends there when no point is taught). */
 static void after_home(void)
 {
     if (!s_org) {
         move_to(0, ST_MOVE);
     } else if (s_pts.n_axes == 1 && s_pts.n_points >= 1) {
-        move_to(0, ST_RETURN);
+        move_to(work_point(), ST_RETURN);
     } else {
         org_done();
     }
@@ -907,7 +914,7 @@ static void step(uint16_t in, bool plc_ok)
                 if (++s_point < SEQ_POINTS) {
                     move_to(s_point, ST_MOVE);
                 } else {
-                    move_to(0, ST_RETURN);
+                    move_to(work_point(), ST_RETURN);
                 }
             }
         } else if (ms_in_step() > machine_timer_ms(T_READ)) {
@@ -1233,6 +1240,63 @@ save:
     return 0;
 }
 
+/* "seq work [here|<units>]": show or teach the work position P05 (as Manual > Teaching does) */
+static int cmd_work(int argc, char **argv)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    const char *names[1] = { c.axis };
+    machine_points_t p;
+    machine_points_load(names, 1, &p);
+    if (argc < 3) {
+        for (int i = 0; i < p.n_points && i <= SEQ_WORK; i++) {
+            printf("P%02d %-15s %10ld units, %3u %%\n", i + 1, p.pt[i].name, (long)p.pt[i].pos[0], p.pt[i].speed_pct);
+        }
+        if (p.n_points <= SEQ_WORK) {
+            printf("P05 not taught: ORG and the cycle end at P01\n");
+        }
+        return 0;
+    }
+    if (s_step != ST_IDLE) {
+        printf("not while a cycle runs or an alarm is active\n");
+        return 1;
+    }
+    if (p.n_axes != 1 || p.n_points < SEQ_POINTS) {
+        printf("teach P01-P04 first\n");
+        return 1;
+    }
+    int32_t pos;
+    if (strcmp(argv[2], "here") == 0) {
+        const ecat_axis_status_t *a = axis();
+        if (a == NULL || !a->available) {
+            printf("axis %s not available\n", c.axis);
+            return 1;
+        }
+        pos = a->position;
+    } else {
+        char *end;
+        pos = (int32_t)strtol(argv[2], &end, 10);
+        if (end == argv[2]) {
+            printf("seq work [here|<drive units>]\n");
+            return 1;
+        }
+    }
+    for (int i = p.n_points; i <= SEQ_WORK; i++) {
+        memset(&p.pt[i], 0, sizeof p.pt[i]);
+        p.pt[i].speed_pct = 50;
+    }
+    if (p.n_points <= SEQ_WORK) {
+        p.n_points = SEQ_WORK + 1;
+    }
+    strlcpy(p.pt[SEQ_WORK].name, "WORK / LOAD", sizeof p.pt[SEQ_WORK].name);
+    p.pt[SEQ_WORK].pos[0] = pos;
+    if (machine_points_save(&p) != ESP_OK) {
+        printf("saved in RAM; the machine store will write it later\n");
+    }
+    printf("P05 WORK / LOAD = %ld units\n", (long)pos);
+    return 0;
+}
+
 static int cmd_seq(int argc, char **argv)
 {
     if (argc >= 2 && strcmp(argv[1], "cfg") == 0) {
@@ -1256,6 +1320,9 @@ static int cmd_seq(int argc, char **argv)
         bool ok = seq_request(SEQ_REQ_ORG, why, sizeof why);
         printf("%s\n", ok ? "ORG requested" : why);
         return ok ? 0 : 1;
+    }
+    if (argc >= 2 && strcmp(argv[1], "work") == 0) {
+        return cmd_work(argc, argv);
     }
     if (argc >= 2 && strcmp(argv[1], "master") == 0) {
         char why[64] = "";
@@ -1292,6 +1359,7 @@ static int cmd_seq(int argc, char **argv)
                "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
                "seq org              return to origin (as ORG on the Main page)\n"
                "seq master           measure the master part (as Master on the Main page)\n"
+               "seq work [here|<u>]  show or teach the work position P05 (here = the axis position)\n"
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"

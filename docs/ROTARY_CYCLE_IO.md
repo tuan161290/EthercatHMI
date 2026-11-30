@@ -23,7 +23,13 @@ Hai nút start được xử lý bằng phần mềm: cả hai phải được n
 
 ## 2. Chu trình
 
-Bốn vị trí kiểm tra là bốn điểm teach đầu tiên (**P01–P04**) của trục AX1, đặt trong Manual › Teaching (một nhóm trục chỉ có AX1). P01 cũng là vị trí nạp/lấy phôi: trục về P01 sau mỗi chu trình.
+Bốn vị trí kiểm tra là bốn điểm teach đầu tiên (**P01–P04**) của trục AX1, đặt trong Manual › Teaching (một nhóm trục chỉ có AX1).
+
+**Vị trí làm việc P05 "WORK / LOAD"** (2026-11-30): vị trí nạp/lấy phôi, teach ở Manual › Teaching như các điểm khác (hoặc `seq work here` / `seq work <đơn vị>` trên console).
+- Sau khi về gốc (ORG), jig đi tới P05. Mỗi chu trình (cả chu trình master) kết thúc ở P05.
+- Chưa teach P05 (machine store chỉ có P01–P04) thì máy dùng P01 như trước.
+- Máy luôn quay một chiều (P01 → P02), nên nên đặt P05 nằm sau P04 theo chiều quay, trước P01 của vòng sau. Nếu P05 nằm giữa P01 và P02, mỗi chu trình phải quay gần thêm một vòng để từ P05 tới P01.
+- Thử trên board ngày 2026-11-30 (tạm `home off`): P01 = 1152 đơn vị. Chưa có P05: ORG dừng ở 145152 (≡ 1152, tức P01). P05 = 10152 (P01 + 90°): ORG dừng ở 154152 (≡ 10152), chu trình tiếp theo kết thúc ở 226152 (≡ 10152), quay thuận suốt. Sau khi thử đã đặt P05 = 1152 (trùng P01, như trước) và bật lại `home on`: **cần teach P05 thật**.
 
 | Bước | Việc | Điều kiện đi tiếp | Lỗi |
 |---|---|---|---|
@@ -38,13 +44,13 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | 4. Chờ ổn định | T02 (mặc định 300 ms) | — | — |
 | 5. Đo | Lấy trung bình N lần đọc **mới** (mặc định 3) của amplifier đã chọn → Hn | Đủ N lần | R05 khi giá trị lỗi hoặc vượt dải, hoặc không có giá trị mới trong T08 |
 | — | Lặp lại bước 3–5 cho P01, P02, P03, P04 | | |
-| 6. Về P01 | PP về P01 | | |
+| 6. Về vị trí làm việc | PP tới P05 (P01 nếu chưa teach P05) | | |
 | 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên], và nếu bật so sánh master thì mọi \|Hn − Mn\| ≤ sai lệch master. Ngược lại là **NG** | → bước 0 | — |
 
 Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
 
 **Quay một chiều (jig tròn, 2026-11-30):**
-- Mọi lần di chuyển trong chu trình và ORG đều quay theo chiều P01 → P02. Từ P04, trục quay tiếp tới P01 của vòng sau chứ không quay ngược lại.
+- Mọi lần di chuyển trong chu trình và ORG đều quay theo chiều P01 → P02. Từ P04, trục quay tiếp tới vị trí làm việc (và tới P01 của vòng sau) chứ không quay ngược lại.
 - Đích của mỗi lần đi = vị trí teach + một số nguyên vòng, không cộng dồn từ đích trước, nên sai số không tích lũy qua các chu trình.
 - Chỉ áp dụng khi Unit = deg có Distance/Rev, và một vòng jig phải là số nguyên đơn vị driver. Trục này: encoder 4000 xung/vòng (0x608F:1 = 4000), Pulse/Rev 36000 (0x6092:1), Distance/Rev 360°, nên một vòng = 36000 đơn vị = đúng 4000 xung (đọc qua SDO ngày 2026-11-30). Nếu tỉ số truyền cho ra số lẻ, máy quay lại cách cũ (đi tuyệt đối) và ghi cảnh báo vào log.
 - Một điểm nằm sau vị trí hiện tại chưa tới 1° thì trục lùi lại chút đó, không quay cả vòng.
@@ -71,15 +77,15 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - Nếu bật `hold on`: nhả một trong hai nút start trong lúc trục đang quay cũng dừng như vậy.
 
 **ORG** (nút ORG trên trang Main, sau khi xác nhận; hoặc `seq org`), để đưa máy về trạng thái ban đầu:
-- Lần lượt: servo on → homing theo phương pháp của driver (khi `home on`, kể cả khi trục đã homing) → về P01 (nếu đã teach). Không đo, không tính OK/NG, không cộng bộ đếm, kết quả cuối giữ nguyên.
+- Lần lượt: servo on → homing theo phương pháp của driver (khi `home on`, kể cả khi trục đã homing) → tới vị trí làm việc P05 (P01 nếu chưa teach P05; không có điểm nào thì chỉ homing). Không đo, không tính OK/NG, không cộng bộ đếm, kết quả cuối giữ nguyên.
 - Dùng được cả ở Auto lẫn Manual, nhưng chỉ khi máy đứng yên. Đang có alarm thì phải Reset trước.
 - Cần PLC trả lời, EMG đã nhả, EtherCAT ở OP, có trục; nếu `home on` thì driver phải có phương pháp homing. Không cần đầu đo.
-- Trong lúc chạy, Main hiện "ORG · Homing" hoặc "ORG · Back to P01", đèn BUSY sáng. Stop và EMG dừng ORG như dừng một chu trình. Lỗi trong lúc chạy ORG báo cùng các alarm R02/R04 như chu trình.
+- Trong lúc chạy, Main hiện "ORG · Homing" hoặc "ORG · To work position", đèn BUSY sáng. Stop và EMG dừng ORG như dừng một chu trình. Lỗi trong lúc chạy ORG báo cùng các alarm R02/R04 như chu trình.
 - **Chưa chạy trên trục thật.**
 
 **So sánh với master** (2026-11-30):
 - Mục đích: ngoài ΔH, mỗi độ cao Hn còn được so với độ cao Mn của **chi tiết master** đo ở cùng vị trí Pn. Lệch quá nhiều so với master thì NG. Cách này cũng bù được độ không phẳng riêng của jig ở từng vị trí.
-- **Đo master:** đặt chi tiết master lên jig, bấm **Master** trên trang Main (hàng dưới cùng, cạnh Counters 0) rồi xác nhận, hoặc `seq master`. Máy chạy như một chu trình (P01 → P04 → về P01) và lưu H1–H4 thành M1–M4 (machine store, khóa `rot_mst`, giữ qua reset). Không đánh giá OK/NG, không cộng bộ đếm, đèn OK/NG và còi không bật. Trang Main hiện "Master · P0n · …" trong lúc chạy, kết quả cuối là "Master", thẻ độ cao đổi tên thành M1–M4.
+- **Đo master:** đặt chi tiết master lên jig, bấm **Master** trên trang Main (hàng dưới cùng, cạnh Counters 0) rồi xác nhận, hoặc `seq master`. Máy chạy như một chu trình (P01 → P04 → vị trí làm việc) và lưu H1–H4 thành M1–M4 (machine store, khóa `rot_mst`, giữ qua reset). Không đánh giá OK/NG, không cộng bộ đếm, đèn OK/NG và còi không bật. Trang Main hiện "Master · P0n · …" trong lúc chạy, kết quả cuối là "Master", thẻ độ cao đổi tên thành M1–M4.
 - Điều kiện chạy như START: ở Auto, máy Ready. Riêng lý do "No master: measure the master part" thì vẫn cho chạy master.
 - Dừng (Stop, EMG) hoặc có alarm giữa chừng thì không lưu gì, master cũ giữ nguyên.
 - **Sai lệch master** (Settings › Time, dòng "Master deviation ± (0 = off)", hoặc `seq cfg master <mm>`): 0 là tắt so sánh, như trước. Khác 0 thì mỗi chu trình NG khi có một \|Hn − Mn\| lớn hơn giá trị này.

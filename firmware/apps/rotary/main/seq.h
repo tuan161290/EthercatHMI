@@ -5,7 +5,7 @@
  *   -> servo on, homing once if set
  *   -> for each check position P01..P04 of the axis' teach points:
  *        move there, wait T02, average N gauge readings
- *   -> back to P01
+ *   -> on to the work position P05 (P01 when P05 is not taught)
  *   -> max height - min height <= tolerance: OK, else NG (and optional absolute limits)
  *   -> with a master stored and a master deviation set: every |Hn - Mn| <= deviation, else NG
  *
@@ -23,6 +23,9 @@
 #include "esp_err.h"
 
 #define SEQ_POINTS 4
+/* Teach point index of the work (load) position P05: where ORG leaves the jig after homing and
+ * where every cycle ends. Not taught (only P01-P04 stored): P01, as before 2026-11-30. */
+#define SEQ_WORK   4
 
 /* seq_cfg_t.flags */
 #define SEQ_F_HOME      (1u << 0) /*!< Home with the drive's method before the first cycle */
@@ -107,7 +110,7 @@ typedef enum {
     SEQ_REQ_MANUAL,       /*!< Refused while a cycle runs */
     SEQ_REQ_COUNT_RESET,
     SEQ_REQ_START,        /*!< Start from the HMI (as the two start buttons): Auto and ready only */
-    SEQ_REQ_ORG,          /*!< Return to origin: servo on, homing (if set), back to P01. Idle only */
+    SEQ_REQ_ORG,          /*!< Return to origin: servo on, homing (if set), to the work position. Idle only */
     SEQ_REQ_MASTER,       /*!< Measure the master part (a cycle that stores M1..M4): as START */
 } seq_req_t;
 
