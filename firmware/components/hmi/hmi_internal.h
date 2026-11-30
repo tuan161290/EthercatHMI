@@ -277,6 +277,8 @@ void hmi_page_main_create(lv_obj_t *page);
 void hmi_page_manual_create(lv_obj_t *page);
 void hmi_page_io_create(lv_obj_t *page);
 void hmi_page_alarms_create(lv_obj_t *page);
+/** Fault reset to every axis in fault or stopped by an error (the Alarms page's Reset). LVGL task. */
+void hmi_alarms_reset_axes(void);
 void hmi_page_settings_create(lv_obj_t *page);
 
 /* ---- Manual: Jog (hmi_page_manual.c), Teaching (hmi_page_teach.c), Interpolation (hmi_page_interp.c) ---- */

@@ -71,9 +71,17 @@ static void on_stop(lv_event_t *e)
     command(HMI_MC_CMD_STOP);
 }
 
+/*
+ * Reset on Main does all of it (user, 2026-11-30): the machine's own alarm, a fault reset of the
+ * axes (as Reset on the Alarms page) and Acknowledge all. An acknowledged alarm leaves the list
+ * as soon as its cause is gone, so the ones already fixed disappear at once and the others when
+ * their condition clears.
+ */
 static void on_reset(lv_event_t *e)
 {
     (void)e;
+    hmi_alarms_reset_axes();
+    machine_alarm_ack_all();
     command(HMI_MC_CMD_RESET);
 }
 

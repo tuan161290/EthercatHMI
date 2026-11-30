@@ -143,9 +143,8 @@ static void ack_all_cb(lv_event_t *e)
     machine_alarm_ack_all();
 }
 
-static void reset_cb(lv_event_t *e)
+void hmi_alarms_reset_axes(void)
 {
-    (void)e;
     ecat_axes_read(&s_ax);
     for (uint8_t i = 0; s_ax.in_op && i < s_ax.n_axes; i++) {
         const ecat_axis_status_t *a = &s_ax.axis[i];
@@ -155,6 +154,12 @@ static void reset_cb(lv_event_t *e)
             (void)ecat_axis_command(&c);
         }
     }
+}
+
+static void reset_cb(lv_event_t *e)
+{
+    (void)e;
+    hmi_alarms_reset_axes();
 }
 
 static void select_async(void *arg)
