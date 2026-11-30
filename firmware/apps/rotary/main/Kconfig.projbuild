@@ -21,9 +21,9 @@ menu "Rotary app"
         config ROTARY_GAUGE_POLL_MS
             int "Read interval (ms)"
             range 10 10000
-            default 50
+            default 20
             help
-                Time between two M0 reads. An M0 answer takes about 4 ms plus its transmission
+                Time between two M0 reads (20 ms: about 30 reads/s at 38400; 50 ms gave 18/s). An M0 answer takes about 4 ms plus its transmission
                 time (26 ms for 21 bytes at 9600 bit/s, 6 ms at 38400; manual p.16-17).
     endmenu
 

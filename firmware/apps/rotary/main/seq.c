@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 #include "ecat_axis.h"
 #include "field.h"
+#include "hmi.h"
 #include "machine_alarm.h"
 #include "machine_params.h"
 #include "machine_store.h"
@@ -566,6 +567,9 @@ static void step(uint16_t in, bool plc_ok)
             start = true;
         }
         if (start) {
+            /* Light the screen, also when the start is refused: the operator sees the cycle or
+             * the reason. Takes the LVGL lock; s_lock is not held here (status_cb takes it). */
+            hmi_screen_wake();
             const char *why = not_ready(c, in, plc_ok);
             if (why) {
                 ESP_LOGW(TAG, "start refused: %s", why);

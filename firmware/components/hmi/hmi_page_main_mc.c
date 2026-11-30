@@ -14,13 +14,14 @@
 #include "machine_alarm.h"
 
 #define POLL_MS   200
+#define LIVE_MS   50     /* the live reading only: a small label, redrawn when it changes */
 #define RIGHT_W   256
 #define RESULT_W  214
 #define NONE      "\xE2\x80\x94" /* em dash */
 
 typedef struct {
     lv_obj_t *root;
-    lv_timer_t *poll;
+    lv_timer_t *poll, *live_poll;
     lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
     lv_obj_t *state, *step, *note, *cycle, *progress;
     lv_obj_t *live_box, *live_name, *live_value, *live_unit;
@@ -200,6 +201,26 @@ static void show_alarm(void)
     hmi_set_text(s_ui.alarm_sub, t);
 }
 
+static void show_live(const hmi_mc_status_t *st)
+{
+    lv_obj_set_hidden(s_ui.live_box, st->live.name[0] == '\0');
+    if (st->live.name[0]) {
+        hmi_set_text(s_ui.live_name, st->live.name);
+        hmi_set_text(s_ui.live_value, st->live.value[0] ? st->live.value : NONE);
+        hmi_set_text(s_ui.live_unit, st->live.unit[0] ? st->live.unit : " ");
+        lv_obj_set_style_text_color(s_ui.live_value, HMI_C(tone_color(st->live.tone)), 0);
+    }
+}
+
+static void live_cb(lv_timer_t *t)
+{
+    (void)t;
+    hmi_mc_status_t st;
+    if (hmi_machine_status(&st)) {
+        show_live(&st);
+    }
+}
+
 static void refresh(void)
 {
     hmi_mc_status_t st;
@@ -217,13 +238,7 @@ static void refresh(void)
     } else {
         hmi_set_text(s_ui.cycle, NONE);
     }
-    lv_obj_set_hidden(s_ui.live_box, st.live.name[0] == '\0');
-    if (st.live.name[0]) {
-        hmi_set_text(s_ui.live_name, st.live.name);
-        hmi_set_text(s_ui.live_value, st.live.value[0] ? st.live.value : NONE);
-        hmi_set_text(s_ui.live_unit, st.live.unit[0] ? st.live.unit : " ");
-        lv_obj_set_style_text_color(s_ui.live_value, HMI_C(tone_color(st.live.tone)), 0);
-    }
+    show_live(&st);
     const int pct = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING ? (st.progress > 100 ? 100 : st.progress) : 0;
     lv_obj_set_width(s_ui.progress, lv_pct(pct));
 
@@ -486,6 +501,9 @@ static void deleted_cb(lv_event_t *e)
     if (s_ui.poll) {
         lv_timer_delete(s_ui.poll);
     }
+    if (s_ui.live_poll) {
+        lv_timer_delete(s_ui.live_poll);
+    }
     memset(&s_ui, 0, sizeof(s_ui));
 }
 
@@ -525,4 +543,5 @@ void hmi_page_main_mc_create(lv_obj_t *page)
 
     refresh();
     s_ui.poll = lv_timer_create(poll_cb, POLL_MS, NULL);
+    s_ui.live_poll = lv_timer_create(live_cb, LIVE_MS, NULL);
 }
