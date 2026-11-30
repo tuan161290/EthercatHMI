@@ -82,6 +82,18 @@ typedef enum {
     HMI_MC_CMD_ORG,      /*!< Return to origin (only if hmi_machine_t.org_text is set) */
 } hmi_mc_cmd_t;
 
+/** A numeric setting of the machine shown on Settings > Time under the timers, stored with its Save. */
+typedef struct {
+    const char *name;          /*!< "Readings averaged" */
+    const char *unit;          /*!< "" for a plain number */
+    double min, max;
+    uint8_t decimals;
+    double (*get)(void);
+    bool (*set)(double value); /*!< Store it; false if that failed */
+} hmi_mc_param_t;
+
+#define HMI_MC_PARAMS 4 /* at most, so the Time page's card still fits */
+
 /** One IO point of the machine's IO list. */
 typedef struct {
     const char *addr; /*!< "P0000" */
@@ -107,6 +119,10 @@ typedef struct {
     const char *teach_title;         /*!< Group button text, e.g. "AX1 \xC2\xB7 check positions" */
     uint8_t n_points;                /*!< Fixed points P01..: no Add, no Delete */
     const char *const *point_names;  /*!< Name of each fixed point (at most 15 characters) */
+
+    /* ---- Settings > Time: settings under the timers (at most HMI_MC_PARAMS) ---- */
+    uint8_t n_params;
+    const hmi_mc_param_t *params;
 
     /* ---- IO monitor (n_in = n_out = 0: the EtherCAT couplers as before) ---- */
     const char *io_source;   /*!< Caption, e.g. "PLC XBM-DN32S" */

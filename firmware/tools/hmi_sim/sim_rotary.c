@@ -86,6 +86,23 @@ static bool io_force_cb(bool on, uint32_t out, char *why, size_t len)
     return false;
 }
 
+static double s_samples = 3;
+
+static double samples_get(void)
+{
+    return s_samples;
+}
+
+static bool samples_set(double v)
+{
+    s_samples = v;
+    return true;
+}
+
+static const hmi_mc_param_t s_params[] = {
+    {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
+};
+
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
@@ -99,6 +116,8 @@ static const hmi_machine_t s_machine = {
     .teach_title = "AX1 \xC2\xB7 4 check positions",
     .n_points = 4,
     .point_names = s_point_names,
+    .n_params = 1,
+    .params = s_params,
     .io_source = "PLC XBM-DN32S",
     .n_in = 16,
     .n_out = 16,

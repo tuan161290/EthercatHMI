@@ -4,7 +4,7 @@
  * One task on core 0 runs every SEQ_PERIOD_MS: it reads the PLC inputs and the gauge (field.c)
  * and the axis status (ecat_axis.h), steps the state machine, and sets the PLC outputs.
  *
- * Timers (Settings > Time): T01 two-hand window, T02 settle before reading, T03 move time-out,
+ * Timers (Settings > Time): T01 two-hand window, T02 dwell before reading, T03 move time-out,
  * T04 NG buzzer, T05 alarm buzzer, T06 PLC heartbeat time-out, T07 homing time-out,
  * T08 reading time-out.
  */
@@ -45,7 +45,7 @@ enum { T_TWOHAND, T_SETTLE, T_MOVE, T_BUZZER, T_ALARM_BUZZ, T_PLC_HB, T_HOME, T_
 
 static const machine_timer_def_t s_timer_defs[MACHINE_TIMER_COUNT] = {
     { "Two-hand window", 100, 2000, 500 },
-    { "Settle before reading", 0, 10000, 300 },
+    { "Dwell before reading", 0, 10000, 300 },
     { "Move time-out", 500, 60000, 10000 },
     { "NG buzzer", 0, 10000, 2000 },
     { "Alarm buzzer", 0, 60000, 5000 },

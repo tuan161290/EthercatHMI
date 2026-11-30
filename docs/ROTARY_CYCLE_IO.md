@@ -80,7 +80,7 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | Timer | Ý nghĩa | Mặc định | Khoảng |
 |---|---|---|---|
 | T01 | Cửa sổ hai nút start | 500 ms | 100–2000 |
-| T02 | Chờ ổn định trước khi đo | 300 ms | 0–10000 |
+| T02 | Dwell: chờ trước khi lấy giá trị đo (tên trên màn hình "Dwell before reading") | 300 ms | 0–10000 |
 | T03 | Thời gian tối đa một lần di chuyển | 10000 ms | 500–60000 |
 | T04 | Còi khi NG | 2000 ms | 0–10000 |
 | T05 | Còi khi có alarm (kêu ngắt quãng rồi im) | 5000 ms | 0–60000 |
@@ -88,13 +88,13 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | T07 | Thời gian tối đa homing | 30000 ms | 1000–60000 |
 | T08 | Thời gian tối đa chờ một lần đọc mới | 2000 ms | 200–10000 |
 
-**Cài đặt** (console `seq cfg`, lưu trong machine store; chưa có trang HMI):
+**Cài đặt** (console `seq cfg`, lưu trong machine store; trên HMI mới chỉ có "Readings averaged", ở Settings › Time):
 
 | Lệnh | Mặc định | Ý nghĩa |
 |---|---|---|
 | `seq cfg tol <mm>` | 0,0200 mm | Dung sai ΔH. **Giá trị tạm**, cần dung sai thật của chi tiết |
 | `seq cfg limits <dưới> <trên>` / `off` | off | Giới hạn tuyệt đối cho từng Hn |
-| `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí |
+| `seq cfg samples <1–20>` | 3 | Số lần đọc lấy trung bình ở mỗi vị trí. Cũng đặt được trên Settings › Time, dòng "Readings averaged" dưới T08, lưu bằng nút Save |
 | `seq cfg gauge <id>` | 00 | ID amplifier trên DL-RS1A |
 | `seq cfg axis <tên>` | AX1 | Trục xoay |
 | `seq cfg home on\|off` | on | Homing trước chu trình đầu tiên |

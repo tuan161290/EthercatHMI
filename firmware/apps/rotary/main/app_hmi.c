@@ -236,6 +236,27 @@ static bool io_force_cb(bool on, uint32_t out, char *why, size_t len)
     return seq_force_outputs(on, (uint16_t)out, why, len);
 }
 
+/* Settings > Time, under T02 "Dwell before reading": readings averaged per check position. */
+static double samples_get(void)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    return c.samples;
+}
+
+static bool samples_set(double v)
+{
+    seq_cfg_t c;
+    seq_cfg_get(&c);
+    c.samples = (uint8_t)(v + 0.5);
+    (void)seq_cfg_set(&c); /* in use at once; in OP the machine store may write it a little later */
+    return true;
+}
+
+static const hmi_mc_param_t s_params[] = {
+    {"Readings averaged", "", 1, 20, 0, samples_get, samples_set},
+};
+
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
@@ -249,6 +270,8 @@ static const hmi_machine_t s_machine = {
     .teach_title = "AX1 \xC2\xB7 4 check positions",
     .n_points = SEQ_POINTS,
     .point_names = s_point_names,
+    .n_params = sizeof(s_params) / sizeof(s_params[0]),
+    .params = s_params,
     .io_source = "PLC XBM-DN32S",
     .n_in = 16,
     .n_out = 16,
