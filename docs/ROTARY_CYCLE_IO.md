@@ -209,6 +209,6 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
   - Lần thử đầu: PLC nhận FC05, nhưng D0002 vẫn là 0, vì chương trình PLC chưa có lệnh đọc lại đầu ra. Sau khi bạn thêm lệnh đó vào chương trình PLC:
     - mỗi đầu ra (`seq out` 0001, 0002, 0004, 0100, 0200, rồi 0000) đọc về D0002 đúng bằng word đã ghi;
     - 3256 lần trao đổi, 2 lần lỗi, có lẽ lúc PLC đang được nạp chương trình.
-  - **Chưa xem tận mắt** đèn và còi thật có bật hay không.
+  - Người dùng đã kiểm tra lại trên HMI và xác nhận OK (2026-11-30).
   - Test host đạt cả FC05.
   - **Chưa ghi coil vào PLC thật, chưa chạy một chu trình nào.**
