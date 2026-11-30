@@ -30,10 +30,11 @@ menu "Rotary app"
     menu "PLC (Modbus RTU, this board is the master)"
         config ROTARY_PLC_BAUD
             int "Baud rate"
-            default 38400
+            default 115200
             help
                 Must match the XBM-DN32S built-in RS-232C channel (XG5000 Cnet basic parameters,
                 channel 1, "Modbus RTU server"): 1200-115200 bit/s (XGB Cnet I/F manual 4.3.1).
+                This machine's PLC: 115200, station 1 (user's XG5000 screen, 2026-11-30).
 
         config ROTARY_PLC_DATA_BITS
             int "Data bits"

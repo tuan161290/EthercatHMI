@@ -69,7 +69,7 @@ Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078
 - `components/serial_proto/modbus_rtu.c` hỗ trợ FC01, 02, 03, 04, 05, 06 và 16.
 - Request gửi đi trong một lần ghi. Câu trả lời được đọc đến đúng độ dài mà function code cho biết, không đo khoảng lặng 3,5 ký tự (USB chỉ chia thời gian theo frame 1 ms). Giữa hai giao dịch có nghỉ 5 ms.
 - Địa chỉ đánh số từ 0: holding register 40001 là địa chỉ 0.
-- Kconfig `Rotary app › PLC`: baud (mặc định 38400), data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ trao đổi (mặc định 50 ms), khối đọc (`READ_ADDR`/`READ_COUNT`, mặc định D0000–D0002), coil đầu ra (`COIL_ADDR`, mặc định M0000) và khối ghi tùy chọn (`WRITE_ADDR`/`WRITE_COUNT`, mặc định không ghi).
+- Kconfig `Rotary app › PLC`: baud (mặc định 115200, theo PLC của máy), data bits, parity, stop bits, địa chỉ slave, time-out, chu kỳ trao đổi (mặc định 50 ms), khối đọc (`READ_ADDR`/`READ_COUNT`, mặc định D0000–D0002), coil đầu ra (`COIL_ADDR`, mặc định M0000) và khối ghi tùy chọn (`WRITE_ADDR`/`WRITE_COUNT`, mặc định không ghi).
 - Bảng địa chỉ và chương trình PLC: `docs/ROTARY_CYCLE_IO.md` mục 4–5.
 
 ## 5b. Màn hình (HMI)

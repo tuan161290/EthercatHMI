@@ -141,7 +141,7 @@ P0020 và P0021 là đầu ra phát xung tốc độ cao, chỉ chịu 0,1 A [HW
 |---|---|
 | Chế độ | Modbus RTU server |
 | Station | 1 (khớp `CONFIG_ROTARY_PLC_SLAVE`) |
-| Tốc độ / data / parity / stop | 38400 / 8 / None / 1 (khớp Kconfig "Rotary app › PLC") |
+| Tốc độ / data / parity / stop | **115200** / 8 / None / 1 (khớp Kconfig "Rotary app › PLC"; PLC của máy này, ảnh XG5000 ngày 2026-11-30). Data / parity / stop nằm ở tab Advanced |
 | Modbus Settings › Word write area Address | **D0000**: holding register N = D(N). FC03/06/16 dùng vùng này |
 | Modbus Settings › Bit write area Address | **M0000**: coil n = bit n của M000, tức M000n. FC01/05/15 dùng vùng này |
 | Các vùng khác (bit read, word read) | Không dùng |
@@ -157,7 +157,7 @@ P0020 và P0021 là đầu ra phát xung tốc độ cao, chỉ chịu 0,1 A [HW
 
 **Cách board ghi coil:** sau khi đọc D0000–D0002, board ghi bằng FC05 những coil có giá trị khác với lần ghi trước. Khi vừa kết nối (hoặc kết nối lại), board ghi đủ 16 coil. Ngoài ra, mỗi lần trao đổi board ghi lại thêm một coil theo vòng, nên coil nào bị thay đổi từ nơi khác sẽ được sửa lại trong vòng 16 lần trao đổi (khoảng 1 s).
 
-Mỗi lần trao đổi (mặc định 50 ms) ở 38400 bit/s: FC03 3 register mất khoảng 5 ms; mỗi FC05 khoảng 4 ms.
+Mỗi lần trao đổi (mặc định 50 ms) ở 115200 bit/s: FC03 3 register và mỗi FC05 mất khoảng 1-2 ms truyền, cộng thời gian PLC trả lời (chưa đo).
 
 **Tùy chọn:** `CONFIG_ROTARY_PLC_WRITE_COUNT` = 5 cho board ghi thêm D0010–D0014 bằng FC16 mỗi lần trao đổi. Mặc định là 0 (không ghi).
 
@@ -205,5 +205,10 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
   - Trình tự chạy và báo đúng lý do chưa sẵn sàng: "PLC not answering"; ở chế độ `plc off` là "EtherCAT not in OP".
   - Word đầu ra là 0x0002 (đèn vàng nhấp nháy, theo bản đồ IO cũ); `seq out 0011` đổi được word này.
 - **Ngày 2026-11-30:** bản đồ IO mới (EMG, hai nút start, LED OK/NG/BUSY/START, còi). Đã build và chạy trên board.
+  - PLC trả lời ở 115200: hơn 1000 lần trao đổi, không lần nào lỗi. D0000 = 0x0001, tức EMG = 1 khi không nhấn, khớp với giả định NC.
+  - **Chưa xong:** PLC nhận lệnh FC05 mà không báo lỗi, nhưng D0002 vẫn là 0 khi board bật coil (`seq out 0207`, giữ 8 s). Cần kiểm tra trong XG5000 rồi ghi kết quả vào đây:
+    - Modbus Settings › Bit write area có phải M0000 không;
+    - PLC có ở RUN không;
+    - chương trình có `MOV M000 P002` và `MOV P002 D002` không.
   - Test host đạt cả FC05.
   - **Chưa ghi coil vào PLC thật, chưa chạy một chu trình nào.**
