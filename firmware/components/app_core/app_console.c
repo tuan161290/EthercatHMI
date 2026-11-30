@@ -298,6 +298,7 @@ static int cmd_sdo(int argc, char **argv)
     const unsigned long pos = argc >= 3 ? strtoul(argv[1], &end, 10) : 0;
     if (argc < 3 || pos < 1 || pos > 0xFFFF || *end != '\0') {
         printf("Use: sdo <pos> <index hex> [sub]   e.g. 'sdo 10 F050 0'\n"
+               "     sdo <pos> <index hex> <sub> = <value> [size 1|2|4]   write (drive RAM), then read back\n"
                "     sdo <pos> rack                  modular coupler: 0xF000, 0xF050, 0xF030, 0x1C00, 0x1C12, 0x1C13\n");
         return 1;
     }
@@ -317,14 +318,43 @@ static int cmd_sdo(int argc, char **argv)
         printf("Index is hex (F050 or 0xF050), sub is a number\n");
         return 1;
     }
+    /* Write: 'sdo <pos> <index> <sub> = <value> [size 1|2|4]' (the '=' guards against a slip). It
+     * goes to the drive's RAM; nothing is stored in its EEPROM (that needs 0x1010). */
+    const bool write = argc >= 6 && strcmp(argv[4], "=") == 0;
+    long value = 0;
+    unsigned long size = 4;
+    if (write) {
+        value = strtol(argv[5], &end, 0);
+        if (*end == '\0' && argc >= 7) {
+            size = strtoul(argv[6], &end, 0);
+        }
+        if (*end != '\0' || (size != 1 && size != 2 && size != 4)) {
+            printf("Use: sdo <pos> <index hex> <sub> = <value> [size 1|2|4]   e.g. 'sdo 1 607B 2 = 35999'\n");
+            return 1;
+        }
+    } else if (argc > 4) {
+        printf("To write: sdo <pos> <index hex> <sub> = <value> [size 1|2|4]\n");
+        return 1;
+    }
     ecat_sdo_job_t job;
     if (!sdo_target((uint16_t)pos, &job)) {
         return 1;
     }
-    job.n = 1;
-    job.item[0] = (ecat_sdo_item_t){.index = (uint16_t)index, .sub = (uint8_t)sub, .size = 4};
+    job.n = write ? 2 : 1; /* a write is read back */
+    job.item[0] = (ecat_sdo_item_t){.index = (uint16_t)index, .sub = (uint8_t)sub, .size = (uint8_t)size,
+                                    .write = write, .value = (int32_t)value};
+    job.item[1] = (ecat_sdo_item_t){.index = (uint16_t)index, .sub = (uint8_t)sub, .size = (uint8_t)size};
     if (!sdo_run(&job)) {
         return 1;
+    }
+    if (write) {
+        printf("write %s: ", job.item[0].ok ? "ok" : "FAILED");
+        if (!job.item[0].ok) {
+            sdo_print_item(&job.item[0]);
+            return 1;
+        }
+        sdo_print_item(&job.item[1]);
+        return job.item[1].ok ? 0 : 1;
     }
     sdo_print_item(&job.item[0]);
     return job.item[0].ok ? 0 : 1;

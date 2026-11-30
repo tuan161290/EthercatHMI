@@ -50,6 +50,12 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - Một điểm nằm sau vị trí hiện tại chưa tới 1° thì trục lùi lại chút đó, không quay cả vòng.
 - Vị trí trục tăng một vòng mỗi chu trình. Quá 1000 vòng thì chu trình kế tiếp homing lại trước (khi `home on`). Gần giới hạn 32 bit (khoảng 59 000 vòng) thì báo **R08**, cần ORG.
 - Nút Go to ở Manual › Teaching đi tới vị trí tương đương gần nhất (chiều nào ngắn hơn đi chiều đó).
+- **Driver không tự quay vòng vị trí được** (thử trên máy ngày 2026-11-30, CL3B-EC507):
+  - ESI V1.08 không có 0x607B (Position range limit), 0x60F2 (Positioning option code), hay chế độ quay vòng như P06.54 / P06.63 của servo L5N/L3N.
+  - Driver trả lời 0x607B khi đọc: ghi được 0 / 35999, đọc lại đúng. 0x60F2, 0x2654 và 0x2663 thì báo "object does not exist".
+  - Đặt 0x607B = 0…35999 rồi quay thêm 1,5 vòng: 0x6064 vẫn tăng (720774 lên 774774), không quay về 0. Tắt rồi bật lại servo cũng vậy.
+  - Ra lệnh PP tới 50000, ngoài khoảng đó: driver nhận đích nguyên giá trị và quay lùi khoảng 21 vòng tới 50000, không quay vòng, không kẹp.
+  - Kết luận: driver lưu 0x607B nhưng không dùng. Việc đếm vòng phải do board làm, như mô tả ở trên. Đã ghi trả 0x607B về 0/0, chỉ ghi vào RAM, không lưu vào EEPROM.
 - **Chưa chạy trên trục thật.**
 
 **Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
