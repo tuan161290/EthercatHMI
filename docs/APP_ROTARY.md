@@ -56,6 +56,8 @@ Alarm (mức Warning, không tính 15 s đầu sau khi khởi động và các l
 Nguồn: "RS-232C Communication Unit DL-RS1A User's Manual (GT2 Edition)", 96078E.
 
 - **Cổng nối tiếp:** chỉnh bằng DIP switch 1–6 (p.2): 2400–38400 bit/s (mặc định 9600), 7 hoặc 8 bit (mặc định 8), parity none/even/odd (mặc định none), 1 stop bit. Đổi xong phải **tắt bật nguồn**. Các giá trị trong Kconfig `ROTARY_GAUGE_*` phải khớp với DIP switch.
+  - **Máy này dùng 38400-N-8-1** (người dùng, 2026-11-30): Kconfig mặc định `ROTARY_GAUGE_BAUD` = 38400, 8 bit, parity N. Trên DL-RS1A, gạt switch 1–3 về tổ hợp 38400 theo hình ở p.2 (tôi chỉ đọc được phần chữ của sổ tay, không đọc được vị trí ON/OFF trong hình). Gạt switch 4 về 8 bit, switch 5–6 về None, rồi tắt bật nguồn.
+  - Thời gian trả lời theo bảng p.16–17: 21 byte mất 26 ms ở 9600, còn 6 ms ở 38400.
 - **Dây nối:** cáp tùy chọn OP-81283 ra D-sub 9 chân (p.6), cắm thẳng vào cáp USB-RS232. Dài tối đa 15 m.
 - **Lệnh:** `M0` đọc giá trị của mọi amplifier, ví dụ `M0,+012.3456,-000.0010`. `SR`/`SW` đọc và ghi một data number. Preset là data 050, ghi 0 rồi 1 (p.12). Mỗi lệnh phải đợi trả lời xong mới gửi lệnh tiếp (p.14).
 - **Giá trị đặc biệt (p.12):** `+EEE.EEEE` là lỗi amplifier; `+999.9999` / `-999.9999` là vượt dải trên / dưới; `-999.9998` là đang hiện "------".
