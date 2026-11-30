@@ -1,7 +1,7 @@
 /*
  * Main page of a registered machine (hmi_machine.h): the same layout as the mockup's "MAIN — Auto"
  * (hmi_page_main.c), filled from the machine:
- *   left:  state card (state, step, note, cycle time, progress), last result with the measured
+ *   left:  state card (state, step, note, live reading, cycle time, progress), last result with the measured
  *          values, production figures (total, OK, NG, cycle time);
  *   right: Auto / Manual, Start (only if the machine allows a start from the screen, else a hint
  *          to use the machine's buttons), Stop, Reset, Reset counters, latest alarm.
@@ -23,6 +23,7 @@ typedef struct {
     lv_timer_t *poll;
     lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
     lv_obj_t *state, *step, *note, *cycle, *progress;
+    lv_obj_t *live_box, *live_name, *live_value, *live_unit;
     lv_obj_t *res_box, *res_label, *res_detail;
     lv_obj_t *val_title;
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
@@ -216,6 +217,13 @@ static void refresh(void)
     } else {
         hmi_set_text(s_ui.cycle, NONE);
     }
+    lv_obj_set_hidden(s_ui.live_box, st.live.name[0] == '\0');
+    if (st.live.name[0]) {
+        hmi_set_text(s_ui.live_name, st.live.name);
+        hmi_set_text(s_ui.live_value, st.live.value[0] ? st.live.value : NONE);
+        hmi_set_text(s_ui.live_unit, st.live.unit[0] ? st.live.unit : " ");
+        lv_obj_set_style_text_color(s_ui.live_value, HMI_C(tone_color(st.live.tone)), 0);
+    }
     const int pct = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING ? (st.progress > 100 ? 100 : st.progress) : 0;
     lv_obj_set_width(s_ui.progress, lv_pct(pct));
 
@@ -288,6 +296,18 @@ static void state_card(lv_obj_t *col)
     s_ui.step = hmi_label(text, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_width(s_ui.step, LV_PCT(100));
     lv_label_set_long_mode(s_ui.step, LV_LABEL_LONG_MODE_DOTS);
+
+    /* Live reading (hmi_mc_status_t.live), hidden while the machine gives none */
+    s_ui.live_box = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_flex_align(s_ui.live_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_right(s_ui.live_box, 12, 0);
+    s_ui.live_name = hmi_label(s_ui.live_box, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_t *lv = hmi_box(s_ui.live_box, LV_FLEX_FLOW_ROW, 4);
+    lv_obj_set_flex_align(lv, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    s_ui.live_value = hmi_label(lv, NONE, HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+    s_ui.live_unit = hmi_label(lv, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_style_pad_bottom(s_ui.live_unit, 3, 0);
+    lv_obj_set_hidden(s_ui.live_box, true);
 
     lv_obj_t *cycle = hmi_box(row, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_flex_align(cycle, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);

@@ -42,6 +42,38 @@ static void mm_text(int32_t v, char *out, size_t len)
     snprintf(out, len, "%s%ld.%04ld", v < 0 ? "-" : "", (long)(a / 10000), (long)(a % 10000));
 }
 
+/* The gauge's current reading (amplifier `id`), refreshed by field.c every CONFIG_ROTARY_GAUGE_POLL_MS */
+static void live_gauge(hmi_mc_value_t *v, uint8_t id)
+{
+    field_status_t f;
+    field_read(&f);
+    snprintf(v->name, sizeof(v->name), "Gauge %02u now", id);
+    v->tone = HMI_MC_TONE_DIM;
+    if (f.gauge_slot < 0 || !f.gauge_ok) {
+        snprintf(v->value, sizeof(v->value), "No gauge");
+        v->tone = HMI_MC_TONE_BAD;
+        return;
+    }
+    if (id >= f.n_values) {
+        snprintf(v->value, sizeof(v->value), "No ID %02u", id);
+        v->tone = HMI_MC_TONE_BAD;
+        return;
+    }
+    const dl_value_t d = f.values[id];
+    switch (d.state) {
+    case DL_VAL_OK:
+        mm_text(d.value, v->value, sizeof(v->value));
+        snprintf(v->unit, sizeof(v->unit), "mm");
+        v->tone = HMI_MC_TONE_ACCENT;
+        break;
+    case DL_VAL_OVER: snprintf(v->value, sizeof(v->value), "Over range"); v->tone = HMI_MC_TONE_BAD; break;
+    case DL_VAL_UNDER: snprintf(v->value, sizeof(v->value), "Under range"); v->tone = HMI_MC_TONE_BAD; break;
+    case DL_VAL_ERROR: snprintf(v->value, sizeof(v->value), "Amp error"); v->tone = HMI_MC_TONE_BAD; break;
+    case DL_VAL_INVALID: snprintf(v->value, sizeof(v->value), "------"); break;
+    default: snprintf(v->value, sizeof(v->value), "?"); break;
+    }
+}
+
 static void status_cb(hmi_mc_status_t *o)
 {
     seq_status_t s;
@@ -152,6 +184,8 @@ static void status_cb(hmi_mc_status_t *o)
     snprintf(t->name, sizeof(t->name), "Tolerance");
     mm_text(cfg.tol, t->value, sizeof(t->value));
     t->tone = HMI_MC_TONE_NORMAL;
+
+    live_gauge(&o->live, cfg.gauge_id);
 }
 
 static bool command_cb(hmi_mc_cmd_t cmd, char *why, size_t len)

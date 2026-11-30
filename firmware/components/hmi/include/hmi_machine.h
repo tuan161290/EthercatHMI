@@ -69,6 +69,7 @@ typedef struct {
     hmi_mc_value_t values[HMI_MC_VALUES];
     uint32_t total, ok, ng;
     bool force;             /*!< Outputs forced from the IO monitor */
+    hmi_mc_value_t live;    /*!< A live reading shown in the state card (e.g. the gauge now); name "" = none */
 } hmi_mc_status_t;
 
 typedef enum {

@@ -53,6 +53,10 @@ static void status_cb(hmi_mc_status_t *o)
     o->values[4].tone = HMI_MC_TONE_BAD;
     snprintf(o->values[5].name, sizeof(o->values[5].name), "Tolerance");
     snprintf(o->values[5].value, sizeof(o->values[5].value), "0.0200");
+    snprintf(o->live.name, sizeof(o->live.name), "Gauge 00 now");
+    snprintf(o->live.value, sizeof(o->live.value), "12.3427");
+    snprintf(o->live.unit, sizeof(o->live.unit), "mm");
+    o->live.tone = HMI_MC_TONE_ACCENT;
     o->total = 412;
     o->ok = 405;
     o->ng = 7;
