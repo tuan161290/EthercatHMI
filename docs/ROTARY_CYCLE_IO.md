@@ -56,6 +56,11 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
   - Đặt 0x607B = 0…35999 rồi quay thêm 1,5 vòng: 0x6064 vẫn tăng (720774 lên 774774), không quay về 0. Tắt rồi bật lại servo cũng vậy.
   - Ra lệnh PP tới 50000, ngoài khoảng đó: driver nhận đích nguyên giá trị và quay lùi khoảng 21 vòng tới 50000, không quay vòng, không kẹp.
   - Kết luận: driver lưu 0x607B nhưng không dùng. Việc đếm vòng phải do board làm, như mô tả ở trên. Đã ghi trả 0x607B về 0/0, chỉ ghi vào RAM, không lưu vào EEPROM.
+- **Ghi lại vị trí thực vào driver** (thử ngày 2026-11-30):
+  - Ghi thẳng 0x6064 hoặc 0x5011 (ESI ghi là chỉ đọc): driver trả abort 0x08000022 "không ghi được ở trạng thái thiết bị hiện tại", cả khi servo tắt lẫn khi servo bật.
+  - **Homing method 35** (lấy vị trí hiện tại làm gốc): chạy được, trục không quay, 0x6064 về **0**. Nhưng driver **bỏ qua Home offset 0x607C**: đặt 0x607C = 13725 thì vị trí vẫn về 0, không về 13725. Vậy chỉ "preset" về 0 được.
+  - Muốn preset về 0 mà các điểm teach vẫn đúng, trục phải đứng ở đúng một bội số của một vòng so với gốc cũ. Lần thử này đã khôi phục gốc theo cách đó: đưa trục tới vị trí thỏa điều kiện rồi chạy method 35. Gốc mới lệch gốc cũ 9 đơn vị (0,09°).
+  - **Bàn thử chưa có cảm biến gốc:** homing method 19 quay hơn 22 vòng mà không gặp công tắc, bit Home switch trong 0x60FD không lần nào bật, nên phải dừng tay. Khi `home on`, homing của chu trình đầu sau khi bật máy và của ORG sẽ báo R04 sau T07. Trên máy thật cần cảm biến gốc. Khi driver mất điện, vị trí của encoder tương đối bắt đầu lại từ chỗ trục đang đứng, nên không có gốc thì các điểm teach mất ý nghĩa.
 - **Chưa chạy trên trục thật.**
 
 **Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
