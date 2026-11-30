@@ -399,13 +399,26 @@ static void goto_cb(lv_event_t *e)
         }
     }
     const machine_point_t *p = &s_pts.pt[s_sel];
+    const hmi_machine_t *fx = fixed_group();
     for (int a = 0; a < s_t.n_grp; a++) {
         const ecat_axis_status_t *x = gax(a);
         machine_axis_cfg_t cfg;
         machine_axis_get(x->name, &cfg);
         double rpm = cfg.jog_high_rpm * p->speed_pct / 100.0;
         rpm = rpm < 1.0 ? 1.0 : rpm;
-        (void)hmi_axis_cmd(s_t.idx[a], x->name, x->units_per_rev, ECAT_AXIS_MOVE_ABS, 0, p->pos[a], rpm);
+        int32_t target = p->pos[a];
+        if (fx && fx->teach_endless && cfg.unit == MACHINE_UNIT_DEG && cfg.dist_per_rev > 0.0f) {
+            /* An endless rotary axis: the nearest equivalent of the point, either way round,
+             * not back over every turn the cycles have made. */
+            const int64_t turn = (int64_t)((double)hmi_upr(x->units_per_rev) * 360.0 / cfg.dist_per_rev + 0.5);
+            int64_t d = ((int64_t)p->pos[a] - x->position) % turn;
+            d = d < 0 ? d + turn : d;
+            if (d > turn / 2) {
+                d -= turn;
+            }
+            target = (int32_t)(x->position + d);
+        }
+        (void)hmi_axis_cmd(s_t.idx[a], x->name, x->units_per_rev, ECAT_AXIS_MOVE_ABS, 0, target, rpm);
     }
     s_t.going = true;
     message("Moving to the point \xC2\xB7 release to stop", false);

@@ -39,7 +39,7 @@
 #define RIO_OUT_OK_LAMP   (1u << 0)  /*!< P0020 LED OK: last cycle OK, until the next start */
 #define RIO_OUT_NG_LAMP   (1u << 1)  /*!< P0021 LED NG: last cycle NG, until the next start */
 #define RIO_OUT_BUSY      (1u << 2)  /*!< P0022 LED BUSY: steady while a cycle runs, blinking on an alarm */
-#define RIO_OUT_START_LED (1u << 8)  /*!< P0028 LED of the start buttons: a start is possible */
+#define RIO_OUT_START_LED (1u << 8)  /*!< P0028 LED of the start buttons: lit while a cycle (or ORG) runs */
 #define RIO_OUT_BUZZER    (1u << 9)  /*!< P0029 Buzzer: NG (T04), alarm (beeping, T05) */
 
 typedef enum {

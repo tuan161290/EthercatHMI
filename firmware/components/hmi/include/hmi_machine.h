@@ -119,6 +119,9 @@ typedef struct {
     const char *teach_title;         /*!< Group button text, e.g. "AX1 \xC2\xB7 check positions" */
     uint8_t n_points;                /*!< Fixed points P01..: no Add, no Delete */
     const char *const *point_names;  /*!< Name of each fixed point (at most 15 characters) */
+    /** The teach axis turns endlessly (a round jig, Unit deg): Go to takes the nearest equivalent of
+     *  the point instead of going back over every turn made */
+    bool teach_endless;
 
     /* ---- Settings > Time: settings under the timers (at most HMI_MC_PARAMS) ---- */
     uint8_t n_params;

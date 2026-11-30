@@ -31,7 +31,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 
 | Bước | Việc | Điều kiện đi tiếp | Lỗi |
 |---|---|---|---|
-| 0. Sẵn sàng | Đèn hai nút start (Y8) sáng. Thiếu điều kiện thì đèn tắt; trang Main và console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
+| 0. Sẵn sàng | Trang Main báo Ready. Thiếu điều kiện thì trang Main và console `seq` cho biết lý do | Hai nút start (T01), hoặc `seq start` | — |
 | 1. Servo on | Xóa lỗi cũ của trục, ENABLE | Operation enabled | R02 sau 3 s |
 | 2. Homing | Chỉ lần đầu sau khi bật máy, khi `home on`, theo phương pháp đặt trong driver (0x6098) | Homed | R04 sau T07 |
 | 3. Quay đến Pn | Lệnh PP đến điểm teach, tốc độ = % của điểm × tốc độ jog cao, ramp theo Settings › Servo | Hết di chuyển, sai số ≤ 1/360 vòng | R03 sau T03, R02 |
@@ -41,7 +41,16 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | 6. Về P01 | PP về P01 | | |
 | 7. Đánh giá | `ΔH = max(H1..H4) − min(H1..H4)`. **OK** khi ΔH ≤ dung sai, và nếu bật `limits` thì mọi Hn phải nằm trong [dưới, trên]. Ngược lại là **NG** | → bước 0 | — |
 
-Đèn BUSY (Y2) sáng liên tục từ bước 1 đến hết bước 7.
+Đèn BUSY (Y2) và đèn hai nút start (Y8) sáng liên tục từ bước 1 đến hết bước 7; máy dừng thì cả hai tắt.
+
+**Quay một chiều (jig tròn, 2026-11-30):**
+- Mọi lần di chuyển trong chu trình và ORG đều quay theo chiều P01 → P02. Từ P04, trục quay tiếp tới P01 của vòng sau chứ không quay ngược lại.
+- Đích của mỗi lần đi = vị trí teach + một số nguyên vòng, không cộng dồn từ đích trước, nên sai số không tích lũy qua các chu trình.
+- Chỉ áp dụng khi Unit = deg có Distance/Rev, và một vòng jig phải là số nguyên đơn vị driver. Trục này: encoder 4000 xung/vòng (0x608F:1 = 4000), Pulse/Rev 36000 (0x6092:1), Distance/Rev 360°, nên một vòng = 36000 đơn vị = đúng 4000 xung (đọc qua SDO ngày 2026-11-30). Nếu tỉ số truyền cho ra số lẻ, máy quay lại cách cũ (đi tuyệt đối) và ghi cảnh báo vào log.
+- Một điểm nằm sau vị trí hiện tại chưa tới 1° thì trục lùi lại chút đó, không quay cả vòng.
+- Vị trí trục tăng một vòng mỗi chu trình. Quá 1000 vòng thì chu trình kế tiếp homing lại trước (khi `home on`). Gần giới hạn 32 bit (khoảng 59 000 vòng) thì báo **R08**, cần ORG.
+- Nút Go to ở Manual › Teaching đi tới vị trí tương đương gần nhất (chiều nào ngắn hơn đi chiều đó).
+- **Chưa chạy trên trục thật.**
 
 **Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
 
@@ -70,6 +79,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 | R04 | Homing hỏng hoặc quá T07 |
 | R05 | Lỗi đọc độ cao: giá trị lỗi, vượt dải, "------", hoặc không có giá trị mới trong T08 |
 | R07 | PLC không trả lời (hoặc, khi PLC có heartbeat D0001, heartbeat đứng yên) quá T06 |
+| R08 | Vị trí trục gần giới hạn 32 bit sau nhiều vòng: bấm ORG (homing on) |
 
 R06 và R08 (xi lanh, cửa che) đã bỏ cùng với các IO đó.
 
@@ -127,7 +137,7 @@ Ngoài ra vẫn có hai alarm từ phần USB: G01 (đầu đo không trả lờ
 | Y1 | P0021 | LED NG | Kết quả NG, giữ đến lần start sau |
 | Y2 | P0022 | LED BUSY | Đang chạy (sáng liên tục); alarm (nhấp nháy 1 Hz) |
 | Y3–Y7 | P0023–P0027 | Dự phòng | |
-| Y8 | P0028 | LED START_BUTTON | Sẵn sàng: start được |
+| Y8 | P0028 | LED START_BUTTON | Đang chạy chu trình hoặc ORG (tắt khi dừng) |
 | Y9 | P0029 | BUZZER | NG trong T04; alarm, kêu ngắt quãng trong T05 |
 | YA–YF | P002A–P002F | Dự phòng | |
 

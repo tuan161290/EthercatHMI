@@ -116,6 +116,7 @@ static const hmi_machine_t s_machine = {
     .teach_title = "AX1 \xC2\xB7 4 check positions",
     .n_points = 4,
     .point_names = s_point_names,
+    .teach_endless = true,
     .n_params = 1,
     .params = s_params,
     .io_source = "PLC XBM-DN32S",
