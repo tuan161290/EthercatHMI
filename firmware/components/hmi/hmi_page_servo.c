@@ -86,6 +86,8 @@ typedef enum {
     K_HMI_ACC,
     K_HMI_DEC,
     K_HMI_JOG,
+    K_HMI_JOG_LOW,
+    K_HMI_JOG_MID,
     K_HMI_DIST,
     K_HMI_UNIT,
 } kind_t;
@@ -100,7 +102,7 @@ typedef struct {
 } row_def_t;
 
 #define N_GROUPS 4
-#define N_ROWS   5 /* most per group; a group with fewer ends with an empty entry (name NULL) */
+#define N_ROWS   6 /* most per group; a group with fewer ends with an empty entry (name NULL) */
 
 static const char *const s_group_titles[N_GROUPS] = {"Motion", "Limits", "Homing", "Mechanical"};
 static const row_def_t s_rows[N_GROUPS][N_ROWS] = {
@@ -108,7 +110,9 @@ static const row_def_t s_rows[N_GROUPS][N_ROWS] = {
         {"Max speed", -1, K_HMI_MAX, true, NULL, "HMI"},
         {"Acc time (0 to max)", -1, K_HMI_ACC, true, "ms", "HMI"},
         {"Dec time (max to 0)", -1, K_HMI_DEC, true, "ms", "HMI"},
-        {"Jog speed (high)", -1, K_HMI_JOG, true, NULL, "HMI"},
+        {"Jog speed low", -1, K_HMI_JOG_LOW, true, NULL, "HMI"},
+        {"Jog speed mid", -1, K_HMI_JOG_MID, true, NULL, "HMI"},
+        {"Jog speed high", -1, K_HMI_JOG, true, NULL, "HMI"},
     },
     {
         {"Soft limit \xE2\x88\x92", O_607D1, K_POS, true, NULL, "0x607D:1"},
@@ -287,6 +291,12 @@ static void message(const char *text, bool error)
 
 /* ---- Values ---- */
 
+/* HMI settings kept in motor rpm and shown in the axis' speed unit */
+static bool is_speed(uint8_t kind)
+{
+    return kind == K_HMI_MAX || kind == K_HMI_JOG || kind == K_HMI_JOG_LOW || kind == K_HMI_JOG_MID;
+}
+
 static float *cfg_field(uint8_t kind)
 {
     switch (kind) {
@@ -298,6 +308,10 @@ static float *cfg_field(uint8_t kind)
         return &s_s.cfg.dec_ms;
     case K_HMI_DIST:
         return &s_s.cfg.dist_per_rev;
+    case K_HMI_JOG_LOW:
+        return &s_s.cfg.jog_low_rpm;
+    case K_HMI_JOG_MID:
+        return &s_s.cfg.jog_mid_rpm;
     case K_HMI_JOG:
     default:
         return &s_s.cfg.jog_high_rpm;
@@ -320,7 +334,7 @@ static void value_text(const row_def_t *r, char *t, size_t len, bool *changed)
     }
     if (r->obj < 0) {
         const float v = *cfg_field(r->kind);
-        if (r->kind == K_HMI_MAX || r->kind == K_HMI_JOG) {
+        if (is_speed(r->kind)) {
             snprintf(t, len, "%.*f", sc.speed_decimals, hmi_rpm_to_speed(&sc, v));
         } else if (r->kind == K_HMI_DIST) {
             snprintf(t, len, "%.3f", v);
@@ -403,7 +417,7 @@ static void edit_done(double value)
     hmi_scale_t sc;
     scale(&sc);
     if (r->obj < 0) {
-        const bool speed = r->kind == K_HMI_MAX || r->kind == K_HMI_JOG;
+        const bool speed = is_speed(r->kind);
         *cfg_field(r->kind) = (float)(speed ? hmi_speed_to_rpm(&sc, value) : value);
         s_s.cfg_dirty = true;
         values_show();
@@ -511,6 +525,8 @@ static void row_cb(lv_event_t *e)
     switch (r->kind) {
     case K_HMI_MAX:
     case K_HMI_JOG:
+    case K_HMI_JOG_LOW:
+    case K_HMI_JOG_MID:
         hmi_keypad(title, unit, cur, hmi_rpm_to_speed(&sc, 1.0), speed_max, sc.speed_decimals, keypad_cb, NULL);
         break;
     case K_HMI_ACC:

@@ -10,8 +10,10 @@
  * Units (hmi_axis.c): the axis' Unit of Settings > Servo (mm and mm/s, or deg and deg/s) once its
  * Distance/Rev is set, else motor revolutions and rpm. Pulse/Rev comes from the drive (0x608F, 0x6091, 0x6092); if it reports
  * none, HMI_ASSUMED_UNITS_PER_REV is used and the page says so.
- * Speeds: Low 10 and Mid 60 rpm, High is the axis' "Jog speed (high)", all limited by its Max
- * speed; moves ramp with its Acc/Dec times (hmi_axis_cmd()).
+ * Speeds: Low, Mid and High are the axis' jog speeds of Settings > Servo, each limited by its Max
+ * speed; moves ramp with its Acc/Dec times (hmi_axis_cmd()). The jog mode (Continuous or Inching),
+ * the inching step and the speed are kept in the machine store (key "jog_sel"); Teaching jogs with
+ * them too.
  * The Teaching view lives in hmi_page_teach.c, Interpolation in hmi_page_interp.c (only with
  * CONFIG_ECAT_PATH); Actuators and Homing are not built yet.
  */
@@ -22,6 +24,7 @@
 #include "ecat_axis.h"
 #include "hmi_internal.h"
 #include "machine_params.h"
+#include "machine_store.h"
 
 #define POLL_MS               50
 #define JOG_REFRESH_MS        100
@@ -32,20 +35,47 @@
 
 static const double s_steps[] = {0.01, 0.1, 1.0, 10.0}; /* in the axis' position unit (mm or rev) */
 static const char *const s_step_labels[] = {"0.01", "0.1", "1.0", "10"};
-static const double s_speeds_rpm[] = {10.0, 60.0}; /* Low, Mid; High comes from the axis settings */
 static const char *const s_speed_labels[] = {"Low", "Mid", "High"};
-static const char *const s_mode_labels[] = {"Continuous", "Step"};
+static const char *const s_mode_labels[] = {"Continuous", "Inching"};
 
 enum { MODE_CONTINUOUS, MODE_STEP };
 enum { SPEED_LOW, SPEED_MID, SPEED_HIGH };
 
-/* Operator choices: kept while the firmware runs, like the mockup. */
+#define SEL_KEY     "jog_sel"
+#define SEL_VERSION 1
+
+/* Operator choices: mode, step and speed are kept in the machine store, the rest while the firmware runs. */
 static hmi_manual_view_t s_view = HMI_MANUAL_JOG;
 static int s_axis_sel;
 static int s_mode = MODE_STEP;
 static int s_step = 1;
 static int s_speed = 1;
+static bool s_sel_loaded;
 static double s_target; /* Move to, in the axis' position unit */
+
+typedef struct {
+    uint8_t version, mode, step, speed;
+} jog_sel_t;
+
+static void sel_load(void)
+{
+    if (s_sel_loaded) {
+        return;
+    }
+    s_sel_loaded = true;
+    jog_sel_t j;
+    if (machine_store_load(SEL_KEY, &j, sizeof(j)) == ESP_OK && j.version == SEL_VERSION) {
+        s_mode = j.mode <= MODE_STEP ? j.mode : MODE_STEP;
+        s_step = j.step < 4 ? j.step : 1;
+        s_speed = j.speed <= SPEED_HIGH ? j.speed : SPEED_MID;
+    }
+}
+
+static void sel_save(void)
+{
+    const jog_sel_t j = {SEL_VERSION, (uint8_t)s_mode, (uint8_t)s_step, (uint8_t)s_speed};
+    (void)machine_store_save(SEL_KEY, &j, sizeof(j)); /* paced page programs: fine in OP */
+}
 
 static struct {
     lv_obj_t *page;
@@ -101,22 +131,33 @@ static void scale(const ecat_axis_status_t *a, hmi_scale_t *sc)
 
 double hmi_manual_step(void)
 {
+    sel_load();
     return s_steps[s_step];
+}
+
+bool hmi_manual_continuous(void)
+{
+    sel_load();
+    return s_mode == MODE_CONTINUOUS;
+}
+
+const char *hmi_manual_speed_name(void)
+{
+    sel_load();
+    return s_speed_labels[s_speed];
 }
 
 static double speed_rpm(const char *axis_name, int which)
 {
     machine_axis_cfg_t cfg;
     machine_axis_get(axis_name, &cfg);
-    double v = which == SPEED_HIGH ? cfg.jog_high_rpm : s_speeds_rpm[which];
-    if (v > cfg.jog_high_rpm) {
-        v = cfg.jog_high_rpm;
-    }
+    const double v = which == SPEED_HIGH ? cfg.jog_high_rpm : which == SPEED_MID ? cfg.jog_mid_rpm : cfg.jog_low_rpm;
     return v < cfg.max_rpm ? v : cfg.max_rpm;
 }
 
 double hmi_manual_speed_rpm(const char *axis_name)
 {
+    sel_load();
     return speed_rpm(axis_name, s_speed);
 }
 
@@ -313,18 +354,21 @@ static void mode_pick_cb(int index, void *user)
     jog_stop();
     s_mode = index;
     hmi_segmented_set_enabled(s_m.step_seg, s_mode == MODE_STEP);
+    sel_save();
 }
 
 static void step_pick_cb(int index, void *user)
 {
     (void)user;
     s_step = index;
+    sel_save();
 }
 
 static void speed_pick_cb(int index, void *user)
 {
     (void)user;
     s_speed = index;
+    sel_save();
 }
 
 /* ---- Update ---- */
@@ -362,10 +406,6 @@ static void update(void)
     }
     set_text(s_m.drive_error, t);
     set_text(s_m.units_note, a->units_per_rev ? "" : "Pulse/Rev unknown: 10000 assumed");
-    for (int k = SPEED_LOW; k <= SPEED_HIGH; k++) {
-        snprintf(t, sizeof(t), "%.*f %s", sc.speed_decimals, hmi_rpm_to_speed(&sc, speed_rpm(a->name, k)), sc.speed);
-        hmi_segmented_set_text(s_m.speed_seg, k, t);
-    }
     snprintf(t, sizeof(t), "Step %s", sc.pos);
     set_text(s_m.step_name, t);
     target_show();
@@ -399,10 +439,13 @@ static void update(void)
     const lv_opa_t opa = a->enabled ? LV_OPA_COVER : LV_OPA_40;
     lv_obj_set_style_opa(s_m.plus_btn, opa, 0);
     lv_obj_set_style_opa(s_m.minus_btn, opa, 0);
+    /* The speed values live in Settings > Servo; the segments only name them (values did not fit). */
+    const int n = snprintf(t, sizeof(t), "%s %.*f %s\n", s_speed_labels[s_speed], sc.speed_decimals,
+                           hmi_rpm_to_speed(&sc, speed_rpm(a->name, s_speed)), sc.speed);
     if (s_mode == MODE_STEP) {
-        snprintf(t, sizeof(t), "Tap = one step of %s %s", s_step_labels[s_step], sc.pos);
+        snprintf(t + n, sizeof(t) - n, "Tap = move %s %s", s_step_labels[s_step], sc.pos);
     } else {
-        strlcpy(t, "Hold to move \xC2\xB7 release to stop", sizeof(t));
+        snprintf(t + n, sizeof(t) - n, "Hold to move \xC2\xB7 release to stop");
     }
     set_text(s_m.hint, t);
 }
@@ -658,6 +701,7 @@ static void build_jog(void)
  * event of an object it deletes. */
 static void build(void)
 {
+    sel_load();
     jog_stop();
     lv_obj_t *page = s_m.page;
     lv_obj_t *root = s_m.root;

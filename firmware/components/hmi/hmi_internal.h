@@ -294,9 +294,11 @@ lv_obj_t *hmi_manual_header(lv_obj_t *root, hmi_manual_view_t view);
 void hmi_teach_create(lv_obj_t *root);
 /** Two-axis interpolation test inside the Manual page root (hmi_page_interp.c). */
 void hmi_interp_create(lv_obj_t *root);
-/** Step size (displayed position unit) and speed (motor rpm) chosen on the Jog view; Teaching jogs with them. */
+/** Jog mode, inching step (displayed position unit) and speed (motor rpm) chosen on the Jog view; Teaching jogs with them. */
 double hmi_manual_step(void);
 double hmi_manual_speed_rpm(const char *axis_name);
+bool hmi_manual_continuous(void);         /*!< true: hold to run; false: inching (one step per tap) */
+const char *hmi_manual_speed_name(void);  /*!< "Low", "Mid" or "High" */
 
 /* ---- Settings sub-pages ---- */
 typedef enum {

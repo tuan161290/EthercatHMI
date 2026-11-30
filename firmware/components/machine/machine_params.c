@@ -18,7 +18,9 @@
 static const char *TAG = "machine";
 
 #define BLOB_VERSION 1
-#define AXES_VERSION 3 /* 2: ramp times, max speed and distance per revolution; 3: unit */
+#define AXES_VERSION 4 /* 2: ramp times, max speed and distance per revolution; 3: unit; 4: low/mid jog speeds */
+#define JOG_LOW_RPM  10.0f /* defaults of the low and mid jog speeds (the Jog page's fixed values before version 4) */
+#define JOG_MID_RPM  60.0f
 #define MAX_AXES     16
 
 static SemaphoreHandle_t s_lock;
@@ -143,6 +145,19 @@ typedef struct {
     axis_entry_v2_t e[MAX_AXES];
 } axes_blob_v2_t;
 
+/* Version 3, read once: no low and mid jog speeds yet. */
+typedef struct {
+    char name[MACHINE_AXIS_NAME_LEN];
+    float max_rpm, acc_ms, dec_ms, jog_high_rpm, dist_per_rev;
+    uint8_t unit;
+} axis_entry_v3_t;
+
+typedef struct {
+    uint16_t version;
+    uint16_t n;
+    axis_entry_v3_t e[MAX_AXES];
+} axes_blob_v3_t;
+
 static EXT_RAM_BSS_ATTR axes_blob_t s_axes; /* loaded on first use */
 static bool s_axes_loaded;
 
@@ -154,6 +169,39 @@ void machine_axis_defaults(machine_axis_cfg_t *out)
     out->jog_high_rpm = 300.0f;
     out->dist_per_rev = 0.0f;
     out->unit = MACHINE_UNIT_REV;
+    out->jog_low_rpm = JOG_LOW_RPM;
+    out->jog_mid_rpm = JOG_MID_RPM;
+}
+
+/* Settings of version 3: everything but the low and mid jog speeds. @return true if there were any */
+static bool axes_load_v3_locked(void)
+{
+    axes_blob_v3_t *old = heap_caps_malloc(sizeof(*old), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    bool ok = old && machine_store_load("axes", old, sizeof(*old)) == ESP_OK && old->version == 3 &&
+              old->n <= MAX_AXES;
+    if (ok) {
+        memset(&s_axes, 0, sizeof(s_axes));
+        s_axes.version = AXES_VERSION;
+        s_axes.n = old->n;
+        for (int i = 0; i < old->n; i++) {
+            const axis_entry_v3_t *o = &old->e[i];
+            axis_entry_t *e = &s_axes.e[i];
+            memcpy(e->name, o->name, sizeof(e->name));
+            e->cfg = (machine_axis_cfg_t){
+                .max_rpm = o->max_rpm,
+                .acc_ms = o->acc_ms,
+                .dec_ms = o->dec_ms,
+                .jog_high_rpm = o->jog_high_rpm,
+                .dist_per_rev = o->dist_per_rev,
+                .unit = o->unit,
+                .jog_low_rpm = JOG_LOW_RPM,
+                .jog_mid_rpm = JOG_MID_RPM,
+            };
+        }
+        ESP_LOGI(TAG, "axis settings of %d axes taken over from version 3", old->n);
+    }
+    heap_caps_free(old);
+    return ok;
 }
 
 /* Settings of version 2: a Distance/Rev meant mm. @return true if there were any */
@@ -177,6 +225,8 @@ static bool axes_load_v2_locked(void)
                 .jog_high_rpm = o->jog_high_rpm,
                 .dist_per_rev = o->dist_per_rev,
                 .unit = o->dist_per_rev > 0.0f ? MACHINE_UNIT_MM : MACHINE_UNIT_REV,
+                .jog_low_rpm = JOG_LOW_RPM,
+                .jog_mid_rpm = JOG_MID_RPM,
             };
         }
         ESP_LOGI(TAG, "axis settings of %d axes taken over from version 2", old->n);
@@ -193,7 +243,7 @@ static void axes_load_locked(void)
     s_axes_loaded = true;
     if (machine_store_load("axes", &s_axes, sizeof(s_axes)) != ESP_OK || s_axes.version != AXES_VERSION ||
         s_axes.n > MAX_AXES) {
-        if (!axes_load_v2_locked()) {
+        if (!axes_load_v3_locked() && !axes_load_v2_locked()) {
             memset(&s_axes, 0, sizeof(s_axes)); /* nothing usable: start from the defaults */
             s_axes.version = AXES_VERSION;
         }
@@ -223,6 +273,8 @@ esp_err_t machine_axis_set(const char *name, const machine_axis_cfg_t *cfg)
         .jog_high_rpm = clampf(cfg->jog_high_rpm, 1.0f, MACHINE_MAX_RPM_MAX),
         .dist_per_rev = clampf(cfg->dist_per_rev, 0.0f, MACHINE_DIST_MAX),
         .unit = cfg->unit < MACHINE_UNIT_COUNT ? cfg->unit : MACHINE_UNIT_REV,
+        .jog_low_rpm = clampf(cfg->jog_low_rpm, 0.1f, MACHINE_MAX_RPM_MAX),
+        .jog_mid_rpm = clampf(cfg->jog_mid_rpm, 0.1f, MACHINE_MAX_RPM_MAX),
     };
     lock();
     axes_load_locked();

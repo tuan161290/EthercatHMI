@@ -88,6 +88,7 @@ Target machine (planning stage; hardware not available yet): about **8 Leadshine
       - Each axis has a Unit (HMI setting): mm (linear), deg (rotary) or rev. With mm or deg and a Distance/Rev (travel of the load per motor revolution in that unit: screw lead, or 360 / gear ratio) the pages show that unit and mm/s or deg/s; otherwise motor revolutions and rpm. Positions in deg are not wrapped at 360.
       - Pulse/Rev is the drive's factor group (0x6092:1 written with 0x6092:2 = 1). 10000 is assumed if the drive reports none.
       - Moves are limited to Max speed. Acc/Dec times are ms from standstill to Max speed.
+      - Jog speeds Low / Mid / High are per axis in Settings › Servo (machine store `axes` version 4, defaults 10 / 60 / 300 rpm; version 3 is taken over). The Jog view's segments only name them. Jog mode (Continuous or Inching), step and speed are kept in the machine store (key `jog_sel`), and Manual › Teaching jogs with them (Continuous: hold to run with the 100 ms repeat; Inching: one step per tap) (user, 2026-11-30).
       - Settings are kept in NVS per axis name (`machine_params.h`).
       - `ECAT_AXIS_SET_SCALE` gives the axis a new Pulse/Rev without a bus restart.
     - Open Sans has no "→" glyph; it does have −, —, ·, ±, … and ›.

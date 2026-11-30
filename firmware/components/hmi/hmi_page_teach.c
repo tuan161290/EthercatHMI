@@ -1,7 +1,8 @@
 /*
  * Manual > Teaching (mockup Teaching.dc.html): teach points of an axis group, with the point's
- * and the current position side by side, Teach (with confirmation), Go to (hold to run) and step
- * jog buttons for the group's axes.
+ * and the current position side by side, Teach (with confirmation), Go to (hold to run) and jog
+ * buttons for the group's axes, in the Jog view's mode (Continuous: hold to run; Inching: one
+ * step per tap), step and speed.
  *
  * Groups are the axes of the Manual page taken three at a time (AX1-AX3, AX4-AX6, ...) until
  * the machine defines its own groups. Points are stored per group in drive position units
@@ -24,6 +25,7 @@
 #include "machine_store.h"
 
 #define POLL_MS       100
+#define JOG_REFRESH_MS 100 /* as the Jog view: the cyclic task stops a jog that is not repeated */
 #define RIGHT_W       300
 #define ROW_H         52
 #define COL_NO_W      52
@@ -56,6 +58,8 @@ static EXT_RAM_BSS_ATTR struct {
     lv_obj_t *teach_btn;
     lv_obj_t *jog_caption;
     lv_timer_t *poll;
+    lv_timer_t *jog_timer;   /* Continuous jog: repeats the command while a button is held */
+    int8_t jog_axis, jog_dir;
     bool going;
     /* layout signature */
     bool in_op;
@@ -545,21 +549,79 @@ static void group_cb(lv_event_t *e)
     lv_async_call(switch_group, NULL); /* rebuilds the page this button lives in */
 }
 
-/* ---- Jog ---- */
+/* ---- Jog: the mode, step and speed of the Jog view (Continuous = hold to run, Inching = one step per tap) ---- */
 
-static void jog_cb(lv_event_t *e)
+static void jog_send(void)
 {
-    const int v = (int)(intptr_t)lv_event_get_user_data(e);
-    const int a = v / 2;
-    const int dir = (v % 2) ? 1 : -1;
+    const ecat_axis_status_t *x = gax(s_t.jog_axis);
+    if (x && s_t.jog_dir) {
+        (void)hmi_axis_cmd(s_t.idx[s_t.jog_axis], x->name, x->units_per_rev, ECAT_AXIS_JOG, s_t.jog_dir, 0,
+                           hmi_manual_speed_rpm(x->name));
+    }
+}
+
+static void jog_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    jog_send();
+}
+
+static void jog_stop(void)
+{
+    if (s_t.jog_timer) {
+        lv_timer_delete(s_t.jog_timer);
+        s_t.jog_timer = NULL;
+    }
+    if (s_t.jog_dir) {
+        const ecat_axis_status_t *x = gax(s_t.jog_axis);
+        s_t.jog_dir = 0;
+        if (x) {
+            (void)hmi_axis_cmd(s_t.idx[s_t.jog_axis], x->name, x->units_per_rev, ECAT_AXIS_JOG, 0, 0, 0);
+        }
+    }
+}
+
+/* @return the axis if it may be jogged now, else NULL (with the reason shown) */
+static const ecat_axis_status_t *jog_axis_ok(int a)
+{
     const ecat_axis_status_t *x = gax(a);
     if (x == NULL || !motion_ok()) {
-        return;
+        return NULL;
     }
     if (!x->enabled) {
         char t[64];
         snprintf(t, sizeof(t), "Switch the servo of %s on first (Jog view).", x->name);
         message(t, true);
+        return NULL;
+    }
+    return x;
+}
+
+static void jog_cb(lv_event_t *e)
+{
+    const int v = (int)(intptr_t)lv_event_get_user_data(e);
+    const lv_event_code_t code = lv_event_get_code(e);
+    const int a = v / 2;
+    const int dir = (v % 2) ? 1 : -1;
+    if (hmi_manual_continuous()) {
+        if (code == LV_EVENT_PRESSED) {
+            jog_stop();
+            if (jog_axis_ok(a)) {
+                s_t.jog_axis = (int8_t)a;
+                s_t.jog_dir = (int8_t)dir;
+                jog_send();
+                s_t.jog_timer = lv_timer_create(jog_timer_cb, JOG_REFRESH_MS, NULL);
+            }
+        } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+            jog_stop();
+        }
+        return;
+    }
+    if (code != LV_EVENT_CLICKED) {
+        return;
+    }
+    const ecat_axis_status_t *x = jog_axis_ok(a);
+    if (x == NULL) {
         return;
     }
     hmi_scale_t sc;
@@ -598,7 +660,11 @@ static void update(void)
     if (s_t.n_grp > 0) {
         hmi_scale_t sc;
         gscale(0, &sc);
-        snprintf(t, sizeof(t), "Step %.2f %s", hmi_manual_step(), sc.pos);
+        if (hmi_manual_continuous()) {
+            snprintf(t, sizeof(t), "Continuous \xC2\xB7 %s \xC2\xB7 hold to move", hmi_manual_speed_name());
+        } else {
+            snprintf(t, sizeof(t), "Inching %.2f %s \xC2\xB7 %s", hmi_manual_step(), sc.pos, hmi_manual_speed_name());
+        }
         hmi_set_text(s_t.jog_caption, t);
     }
 }
@@ -796,13 +862,18 @@ static void jog_card(lv_obj_t *col)
             char t[16];
             snprintf(t, sizeof(t), d ? "%s +" : "%s \xE2\x88\x92", gax(a)->name);
             hmi_label(b, t, HMI_FS_LARGE, HMI_SEMIBOLD, HMI_TEXT);
-            lv_obj_add_event_cb(b, jog_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(a * 2 + d));
+            static const lv_event_code_t codes[] = {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
+                                                    LV_EVENT_CLICKED};
+            for (size_t k = 0; k < sizeof(codes) / sizeof(codes[0]); k++) {
+                lv_obj_add_event_cb(b, jog_cb, codes[k], (void *)(intptr_t)(a * 2 + d));
+            }
         }
     }
 }
 
 static void build(void)
 {
+    jog_stop(); /* before the axis indexes are cleared */
     lv_obj_t *root = s_t.root;
     lv_timer_t *poll = s_t.poll;
     memset(&s_t, 0, sizeof(s_t));
@@ -883,6 +954,7 @@ static void deleted_cb(lv_event_t *e)
 {
     (void)e;
     go_stop(); /* leaving the page while Go to is held */
+    jog_stop(); /* ... or a jog button */
     if (s_t.poll) {
         lv_timer_delete(s_t.poll);
     }

@@ -63,6 +63,8 @@ typedef struct {
     float jog_high_rpm; /*!< "High" jog speed, motor rpm; Teaching go-to speeds scale from it */
     float dist_per_rev; /*!< Load travel per motor revolution in `unit` (mm or deg); 0 = not set (shown in rev) */
     uint8_t unit;       /*!< machine_unit_t */
+    float jog_low_rpm;  /*!< "Low" jog speed, motor rpm */
+    float jog_mid_rpm;  /*!< "Mid" jog speed, motor rpm */
 } machine_axis_cfg_t;
 
 #define MACHINE_MAX_RPM_MAX  6000.0f
