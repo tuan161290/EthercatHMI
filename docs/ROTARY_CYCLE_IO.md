@@ -206,9 +206,9 @@ MOV  P002  D002      ; đầu ra P0020-P002F -> D0002 (board đọc lại)
   - Word đầu ra là 0x0002 (đèn vàng nhấp nháy, theo bản đồ IO cũ); `seq out 0011` đổi được word này.
 - **Ngày 2026-11-30:** bản đồ IO mới (EMG, hai nút start, LED OK/NG/BUSY/START, còi). Đã build và chạy trên board.
   - PLC trả lời ở 115200: hơn 1000 lần trao đổi, không lần nào lỗi. D0000 = 0x0001, tức EMG = 1 khi không nhấn, khớp với giả định NC.
-  - **Chưa xong:** PLC nhận lệnh FC05 mà không báo lỗi, nhưng D0002 vẫn là 0 khi board bật coil (`seq out 0207`, giữ 8 s). Cần kiểm tra trong XG5000 rồi ghi kết quả vào đây:
-    - Modbus Settings › Bit write area có phải M0000 không;
-    - PLC có ở RUN không;
-    - chương trình có `MOV M000 P002` và `MOV P002 D002` không.
+  - Lần thử đầu: PLC nhận FC05, nhưng D0002 vẫn là 0, vì chương trình PLC chưa có lệnh đọc lại đầu ra. Sau khi bạn thêm lệnh đó vào chương trình PLC:
+    - mỗi đầu ra (`seq out` 0001, 0002, 0004, 0100, 0200, rồi 0000) đọc về D0002 đúng bằng word đã ghi;
+    - 3256 lần trao đổi, 2 lần lỗi, có lẽ lúc PLC đang được nạp chương trình.
+  - **Chưa xem tận mắt** đèn và còi thật có bật hay không.
   - Test host đạt cả FC05.
   - **Chưa ghi coil vào PLC thật, chưa chạy một chu trình nào.**
