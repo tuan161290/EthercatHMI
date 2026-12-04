@@ -43,20 +43,23 @@ static void status_cb(hmi_mc_status_t *o)
     o->result = HMI_MC_RES_NG;
     snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm vs master (\xC2\xB1" "0.05)");
     snprintf(o->values_title, sizeof(o->values_title), "Heights, vs master \xC2\xB1" "0.05 (mm)");
-    snprintf(o->values2_title, sizeof(o->values2_title), "\xCE\x94H (mm)");
+    snprintf(o->values2_title, sizeof(o->values2_title), "Spread (mm)");
     static const char *const h[4] = {"-15.41", "-15.40", "-15.36", "-15.41"};
     static const char *const dev[4] = {"+0.01", "+0.02", "+0.06", "-0.01"};
     o->n_values = 6;
     for (int i = 0; i < 4; i++) {
-        snprintf(o->values[i].name, sizeof(o->values[i].name), "H%d%s \xC2\xB7 %s", i + 1,
+        snprintf(o->values[i].name, sizeof(o->values[i].name), "H%d", i + 1);
+        snprintf(o->values[i].caption, sizeof(o->values[i].caption), "P%02d \xC2\xB7%s %s", i + 1,
                  i == 2 ? " max" : i == 0 ? " min" : "", dev[i]);
         snprintf(o->values[i].value, sizeof(o->values[i].value), "%s", h[i]);
         o->values[i].tone = i == 2 ? HMI_MC_TONE_BAD : i == 0 ? HMI_MC_TONE_ACCENT : HMI_MC_TONE_NORMAL;
     }
-    snprintf(o->values[4].name, sizeof(o->values[4].name), "Max \xE2\x88\x92 min");
+    snprintf(o->values[4].name, sizeof(o->values[4].name), "\xCE\x94H");
+    snprintf(o->values[4].caption, sizeof(o->values[4].caption), "Max \xE2\x88\x92 min");
     snprintf(o->values[4].value, sizeof(o->values[4].value), "0.02");
     o->values[4].tone = HMI_MC_TONE_GOOD;
-    snprintf(o->values[5].name, sizeof(o->values[5].name), "Tolerance");
+    snprintf(o->values[5].name, sizeof(o->values[5].name), "Tol.");
+    snprintf(o->values[5].caption, sizeof(o->values[5].caption), "Limit of \xCE\x94H");
     snprintf(o->values[5].value, sizeof(o->values[5].value), "0.03");
     snprintf(o->live.name, sizeof(o->live.name), "Gauge 00");
     snprintf(o->live.value, sizeof(o->live.value), "12.34");

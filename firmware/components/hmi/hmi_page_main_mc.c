@@ -31,6 +31,7 @@ typedef struct {
     lv_obj_t *res_box, *res_label, *res_detail;
     lv_obj_t *val_title, *val2_title;
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
+    lv_obj_t *val_caption[HMI_MC_VALUES];
     lv_obj_t *kpi_value[4], *kpi_sub[4];
     lv_obj_t *run_btn[2], *run_icon[2], *run_label[2], *run_sub[2]; /* START, STOP */
     int8_t shown_state, shown_result, shown_run;
@@ -291,7 +292,9 @@ static void refresh(void)
         }
         hmi_set_text(s_ui.val_name[i], st.values[i].name);
         hmi_set_text(s_ui.val_value[i], st.values[i].value[0] ? st.values[i].value : NONE);
-        hmi_set_text(s_ui.val_unit[i], st.values[i].unit[0] ? st.values[i].unit : " ");
+        hmi_set_text(s_ui.val_unit[i], st.values[i].unit);
+        lv_obj_set_hidden(s_ui.val_unit[i], !st.values[i].unit[0]);
+        hmi_set_text(s_ui.val_caption[i], st.values[i].caption[0] ? st.values[i].caption : " ");
         lv_obj_set_style_text_color(s_ui.val_value[i], HMI_C(hmi_tone_color(st.values[i].tone)), 0);
     }
 
@@ -432,12 +435,16 @@ static void figures_card(lv_obj_t *col)
         const bool first = i < HMI_MC_VALUES_1;
         lv_obj_t *tile = tile_create(grid, first ? 1 + i % 2 : 3, first ? 1 + i / 2 : 1 + i - HMI_MC_VALUES_1, 1);
         s_ui.val_tile[i] = tile;
-        s_ui.val_name[i] = hmi_label(tile, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+        /* Name as large as the value, at the left of its line (user, 2026-12-04) */
         lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);
+        lv_obj_set_width(vr, LV_PCT(100));
         lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+        s_ui.val_name[i] = hmi_label(vr, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+        lv_obj_set_flex_grow(s_ui.val_name[i], 1);
         s_ui.val_value[i] = hmi_label(vr, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
         s_ui.val_unit[i] = hmi_label(vr, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
         lv_obj_set_style_pad_bottom(s_ui.val_unit[i], 3, 0);
+        s_ui.val_caption[i] = hmi_label(tile, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     }
 
     kpi(grid, 0, "Total", HMI_TEXT);

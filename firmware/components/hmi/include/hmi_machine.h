@@ -57,6 +57,7 @@ typedef struct {
     char value[16];
     char unit[8];
     uint8_t tone; /*!< hmi_mc_tone_t */
+    char caption[24]; /*!< Values on Main: small line under name and value; "" = none */
 } hmi_mc_value_t;
 
 typedef struct {

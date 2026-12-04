@@ -245,21 +245,19 @@ static void status_cb(hmi_mc_status_t *o)
     } else { /* points with different master tolerances: Settings > Measuring lists them */
         snprintf(o->values_title, sizeof(o->values_title), m_show ? "Heights, vs master (mm)" : "Heights (mm)");
     }
-    snprintf(o->values2_title, sizeof(o->values2_title), "\xCE\x94H (mm)");
+    snprintf(o->values2_title, sizeof(o->values2_title), "Spread (mm)");
     o->n_values = SEQ_POINTS + 2;
     for (int i = 0; i < SEQ_POINTS; i++) {
         hmi_mc_value_t *v = &o->values[i];
         const char *tag = done && i == imax ? " max" : done && i == imin ? " min" : "";
         v->unit[0] = '\0';
-        if (m_show && s.h_valid[i]) {
-            /* The difference to the master in the caption ("H3 max · -0.10"): beside the value a
-             * height like -15.40 leaves it no room */
+        snprintf(v->name, sizeof(v->name), "%s%d", s.master_run || s.result == RIO_RESULT_MASTER ? "M" : "H", i + 1);
+        if (m_show && s.h_valid[i]) { /* and the difference to the master: "P03 · max +0.06" */
             char dv[16];
             sdev_text(m_dev[i], dv, sizeof(dv));
-            fit(v->name, sizeof(v->name), "H%d%s \xC2\xB7 %s", i + 1, tag, dv);
+            fit(v->caption, sizeof(v->caption), "P%02d \xC2\xB7%s %s", i + 1, tag, dv);
         } else {
-            snprintf(v->name, sizeof(v->name), "%s%d \xC2\xB7 P%02d%s",
-                     s.master_run || s.result == RIO_RESULT_MASTER ? "M" : "H", i + 1, i + 1, tag);
+            snprintf(v->caption, sizeof(v->caption), "P%02d%s%s", i + 1, tag[0] ? " \xC2\xB7" : "", tag);
         }
         if (s.h_valid[i]) {
             mm_text(s.h[i], v->value, sizeof(v->value));
@@ -273,7 +271,8 @@ static void status_cb(hmi_mc_status_t *o)
         }
     }
     hmi_mc_value_t *d = &o->values[SEQ_POINTS];
-    snprintf(d->name, sizeof(d->name), "Max \xE2\x88\x92 min");
+    snprintf(d->name, sizeof(d->name), "\xCE\x94H");
+    snprintf(d->caption, sizeof(d->caption), "Max \xE2\x88\x92 min");
     if (done) {
         mm_text(s.diff, d->value, sizeof(d->value));
         d->tone = dh_bad ? HMI_MC_TONE_BAD : HMI_MC_TONE_GOOD;
@@ -281,7 +280,8 @@ static void status_cb(hmi_mc_status_t *o)
         d->tone = HMI_MC_TONE_DIM;
     }
     hmi_mc_value_t *t = &o->values[SEQ_POINTS + 1];
-    snprintf(t->name, sizeof(t->name), "Tolerance");
+    snprintf(t->name, sizeof(t->name), "Tol.");
+    snprintf(t->caption, sizeof(t->caption), "Limit of \xCE\x94H");
     mm_text(cfg.tol, t->value, sizeof(t->value));
     t->unit[0] = '\0';
     t->tone = HMI_MC_TONE_NORMAL;
