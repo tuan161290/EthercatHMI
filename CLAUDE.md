@@ -24,7 +24,7 @@ Target machine (planning stage; hardware not available yet): about **8 Leadshine
   - **Three layers, as in Windows 11** (user, 2026-10-10):
     - background: solid grey `#CCCCCC` (`CONFIG_HMI_BG_LEVEL` = 80 % of white);
     - cards: white;
-    - controls: `#FBFBFB` with a stroke and a darker 1 px bottom edge (`hmi_elevation()`, drawn inside the object, flat while pressed); text fields have a 45 % bottom edge (`hmi_field_style()`).
+    - controls: buttons and combos look like keys, so nobody takes one for a card (user, 2026-12-04): grey `HMI_BTN` `#E9EDF2`, outline `#7A8490`, 3 px dark bottom edge (`hmi_button_edge()`, drawn inside the object, flat while pressed); filled buttons and the Settings tiles have the same edge. Text fields are `#FBFBFB` with a faint stroke and a 1 px 45 % bottom edge (`hmi_field_style()`): use it for every value that opens a keypad. Pills and selected segments keep the 1 px `hmi_elevation()`.
   - No gradient, no background image and no dithering (removed 2026-10-10: the dithered gradient made grey areas flicker on the panel and cost 1.2 MB PSRAM plus 1 s at boot).
   - No shadows.
   - **Sized for touch and arm's-length reading** (user, 2026-10-11: text too small, controls not made for touch). Use the tokens of `hmi_internal.h`, never literal sizes:

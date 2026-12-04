@@ -170,6 +170,11 @@ static void tile_create(lv_obj_t *grid, sub_t sub, int cell)
     lv_obj_set_clickable(t, true);
     lv_obj_add_style(t, &hmi_st_card, 0);
     lv_obj_add_style(t, &hmi_st_pressed, LV_STATE_PRESSED);
+    if (on) { /* a tile is a button: outline and bottom edge of one, on a white card */
+        lv_obj_set_style_border_color(t, HMI_C(HMI_BTN_STROKE), 0);
+        lv_obj_set_style_border_opa(t, LV_OPA_COVER, 0);
+        hmi_button_edge(t, LV_OPA_40);
+    }
     lv_obj_set_style_pad_all(t, 12, 0);
     lv_obj_set_grid_cell(t, LV_GRID_ALIGN_STRETCH, cell % TILE_COLS, 1, LV_GRID_ALIGN_STRETCH, cell / TILE_COLS, 1);
     lv_obj_add_event_cb(t, go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)sub);

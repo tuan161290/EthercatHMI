@@ -58,7 +58,7 @@ static void status_cb(hmi_mc_status_t *o)
     snprintf(o->values[5].name, sizeof(o->values[5].name), "Tol. \xC2\xB7 master");
     snprintf(o->values[5].value, sizeof(o->values[5].value), "0.03");
     snprintf(o->values[5].unit, sizeof(o->values[5].unit), "\xC2\xB1" "0.05");
-    snprintf(o->live.name, sizeof(o->live.name), "Gauge 00 now");
+    snprintf(o->live.name, sizeof(o->live.name), "Gauge 00");
     snprintf(o->live.value, sizeof(o->live.value), "12.34");
     snprintf(o->live.unit, sizeof(o->live.unit), "mm");
     o->live.tone = HMI_MC_TONE_ACCENT;

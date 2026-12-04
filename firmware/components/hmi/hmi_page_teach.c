@@ -837,6 +837,7 @@ static void point_card(lv_obj_t *col)
     lv_obj_set_flex_align(sv, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(sv, 10, 0);
     s_t.speed_value = hmi_label(sv, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+    hmi_field_style(sv, s_t.speed_value, HMI_FIELD_EDIT);
     lv_obj_add_event_cb(sv, speed_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *btns = hmi_box(c, LV_FLEX_FLOW_ROW, 8);

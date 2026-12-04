@@ -67,19 +67,19 @@ void hmi_theme_init(void)
     lv_style_set_border_color(&hmi_st_card, lv_color_black());
     lv_style_set_border_opa(&hmi_st_card, HMI_STROKE_OPA);
 
-    /* Control layer: one step off the white card, a stroke a touch darker than the card's; the
-     * darker bottom edge is hmi_elevation(). */
+    /* Buttons and combos: a key on the card or the background; its bottom edge is
+     * hmi_button_edge(). Text fields go through hmi_field_style(). */
     lv_style_init(&hmi_st_control);
-    lv_style_set_bg_color(&hmi_st_control, HMI_C(HMI_CONTROL));
+    lv_style_set_bg_color(&hmi_st_control, HMI_C(HMI_BTN));
     lv_style_set_bg_opa(&hmi_st_control, LV_OPA_COVER);
-    lv_style_set_radius(&hmi_st_control, 4);
+    lv_style_set_radius(&hmi_st_control, 6);
     lv_style_set_border_width(&hmi_st_control, 1);
-    lv_style_set_border_color(&hmi_st_control, lv_color_black());
-    lv_style_set_border_opa(&hmi_st_control, 20);
+    lv_style_set_border_color(&hmi_st_control, HMI_C(HMI_BTN_STROKE));
+    lv_style_set_border_opa(&hmi_st_control, LV_OPA_COVER);
     lv_style_set_text_color(&hmi_st_control, HMI_C(HMI_TEXT));
 
     lv_style_init(&hmi_st_pressed);
-    lv_style_set_bg_color(&hmi_st_pressed, HMI_C(0xF0F0F0));
+    lv_style_set_bg_color(&hmi_st_pressed, HMI_C(HMI_BTN_PRESSED));
 
     lv_style_init(&hmi_st_pressed_dim);
     lv_style_set_color_filter_dsc(&hmi_st_pressed_dim, &lv_color_filter_shade);
@@ -147,6 +147,42 @@ static void elevation_cb(lv_event_t *e)
     lv_draw_rect(lv_event_get_layer(e), &d, &edge);
 }
 
+/* The lowest HMI_BTN_EDGE rows of the button, following its rounded corners. */
+static void button_edge_cb(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_current_target_obj(e);
+    if (lv_obj_has_state(obj, LV_STATE_PRESSED) || lv_obj_get_style_bg_opa(obj, 0) < LV_OPA_COVER) {
+        return;
+    }
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    const int32_t r = LV_MIN(lv_obj_get_style_radius(obj, 0), lv_area_get_height(&a) / 2);
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    d.bg_opa = (lv_opa_t)(uintptr_t)lv_event_get_user_data(e);
+    for (int32_t i = 0; i < HMI_BTN_EDGE; i++) {
+        int32_t inset = 0;
+        if (i < r) { /* distance of the corner's arc from the side, this row's centre */
+            const int32_t dy2 = 2 * (r - i) - 1; /* twice the distance from the arc's centre */
+            while ((2 * (r - inset)) * (2 * (r - inset)) + dy2 * dy2 > 4 * r * r) {
+                inset++;
+            }
+        }
+        const lv_area_t row = {a.x1 + inset, a.y2 - i, a.x2 - inset, a.y2 - i};
+        lv_draw_rect(lv_event_get_layer(e), &d, &row);
+    }
+}
+
+void hmi_button_edge(lv_obj_t *obj, lv_opa_t opa)
+{
+    lv_obj_remove_event_cb(obj, button_edge_cb);
+    if (opa > LV_OPA_MIN) {
+        lv_obj_add_event_cb(obj, button_edge_cb, LV_EVENT_DRAW_MAIN_END, (void *)(uintptr_t)opa);
+    }
+    lv_obj_invalidate(obj);
+}
+
 void hmi_elevation(lv_obj_t *obj, lv_opa_t opa)
 {
     lv_obj_remove_event_cb(obj, elevation_cb);
@@ -167,6 +203,7 @@ void hmi_field_style(lv_obj_t *box, lv_obj_t *value, hmi_field_t state)
     lv_obj_set_style_border_color(box, ch ? HMI_C(HMI_CAUTION) : lv_color_black(), 0);
     lv_obj_set_style_border_opa(box, ch ? LV_OPA_40 : edit ? 20 : HMI_STROKE_OPA, 0);
     lv_obj_set_style_text_color(value, HMI_C(ch ? HMI_CAUTION : edit ? HMI_TEXT : HMI_TEXT_2), 0);
+    hmi_button_edge(box, 0); /* a box made by hmi_control() is a field from here on */
     hmi_elevation(box, edit ? HMI_FIELD_OPA : 0);
 }
 
@@ -178,7 +215,7 @@ lv_obj_t *hmi_control(lv_obj_t *parent, int32_t w, int32_t h)
     lv_obj_add_style(b, &hmi_st_pressed, LV_STATE_PRESSED);
     lv_obj_set_size(b, w, h);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    hmi_elevation(b, HMI_ELEV_OPA);
+    hmi_button_edge(b, LV_OPA_40);
     return b;
 }
 
@@ -195,7 +232,7 @@ lv_obj_t *hmi_filled_button(lv_obj_t *parent, int32_t h, uint32_t bg, int32_t ra
     lv_obj_set_style_border_opa(b, LV_OPA_20, 0);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_style(b, &hmi_st_pressed_dim, LV_STATE_PRESSED);
-    hmi_elevation(b, LV_OPA_40); /* accent buttons: black at 40 % (ControlStrokeColorOnAccentSecondary) */
+    hmi_button_edge(b, LV_OPA_40);
     return b;
 }
 

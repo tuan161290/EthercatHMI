@@ -27,7 +27,13 @@
 #define HMI_WHITE         0xFFFFFF
 /* Three layers, as in Windows 11: solid grey background, white cards, controls (docs/HMI_THEME.md 2). */
 #define HMI_BG            (0x010101u * ((CONFIG_HMI_BG_LEVEL * 255 + 50) / 100)) /* 80 %: #CCCCCC */
-#define HMI_CONTROL       0xFBFBFB /* control fill, one step off the white card */
+#define HMI_CONTROL       0xFBFBFB /* text field fill, one step off the white card */
+/* Buttons look like keys, so nobody takes one for a card (user, 2026-12-04): grey fill, a clear
+ * outline and a thick dark bottom edge that goes away while pressed. */
+#define HMI_BTN           0xE9EDF2
+#define HMI_BTN_PRESSED   0xD3D9E0
+#define HMI_BTN_STROKE    0x7A8490
+#define HMI_BTN_EDGE      3        /* px, bottom edge of a button */
 #define HMI_STROKE_OPA    15       /* black at 6 %: card and control strokes, dividers */
 #define HMI_ELEV_OPA      41       /* black at 16 %: darker bottom edge of a control */
 #define HMI_FIELD_OPA     115      /* black at 45 %: bottom edge of a text field */
@@ -89,6 +95,9 @@ lv_obj_t *hmi_card(lv_obj_t *parent, int32_t pad_ver, int32_t pad_hor, int32_t g
 
 /** Clickable white control with flex row layout, centred content. */
 lv_obj_t *hmi_control(lv_obj_t *parent, int32_t w, int32_t h);
+
+/** Bottom edge of a button: HMI_BTN_EDGE px, black at `opa` (0 removes it); gone while pressed. */
+void hmi_button_edge(lv_obj_t *obj, lv_opa_t opa);
 
 /**
  * Windows 11 elevation: a 1 px darker edge along the bottom of `obj` (black at `opa`; 0 removes

@@ -72,7 +72,7 @@ static void live_gauge(hmi_mc_value_t *v, uint8_t id)
 {
     field_status_t f;
     field_read(&f);
-    snprintf(v->name, sizeof(v->name), "Gauge %02u now", id);
+    snprintf(v->name, sizeof(v->name), "Gauge %02u", id);
     v->tone = HMI_MC_TONE_DIM;
     if (f.gauge_slot < 0 || !f.gauge_ok) {
         snprintf(v->value, sizeof(v->value), "No gauge");

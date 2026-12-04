@@ -18,13 +18,12 @@
 #include "machine_alarm.h"
 #include "machine_clock.h"
 
-#define CHIP_H        36
+#define CHIP_H        44    /* every pill of the title bar: mode switch, live reading, chips */
 #define NAV_ITEM_W    84
 #define NAV_ITEM_H    76
 #define NAV_LABEL_PX  HMI_FS_SMALL
-#define MODE_SEG_W    96
-#define MODE_SEG_H    46
-#define LIVE_W        178   /* fixed, so the bar does not move with the number */
+#define MODE_SEG_W    88
+#define LIVE_W        220   /* fixed, so the bar does not move with the number */
 #define LIVE_MS       50
 /* CPU chip dot: amber from this load of the busier core, red from the next (%) */
 #define CPU_CAUTION_PCT  70
@@ -117,14 +116,13 @@ static void chip_create(chip_t *c, lv_obj_t *parent, bool with_icon)
     chip_style(c, CHIP_NEUTRAL);
 }
 
-static void segment_style(lv_obj_t *seg, bool selected, uint32_t bg, uint32_t fg)
+static void segment_style(lv_obj_t *seg, bool selected, uint32_t fill)
 {
     lv_obj_t *label = lv_obj_get_child(seg, 0);
-    lv_obj_set_style_bg_color(seg, HMI_C(bg), 0);
+    lv_obj_set_style_bg_color(seg, HMI_C(fill), 0);
     lv_obj_set_style_bg_opa(seg, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_opa(seg, selected ? HMI_STROKE_OPA : LV_OPA_TRANSP, 0);
     lv_obj_set_style_text_font(label, hmi_font(HMI_FS_BODY, selected ? HMI_SEMIBOLD : HMI_REGULAR), 0);
-    lv_obj_set_style_text_color(label, HMI_C(selected ? fg : HMI_TEXT_2), 0);
+    lv_obj_set_style_text_color(label, HMI_C(selected ? HMI_WHITE : HMI_TEXT_2), 0);
 }
 
 /* A machine in Auto: the operator stays on Main. */
@@ -155,8 +153,8 @@ static void update_machine_chips(void)
     hmi_show(s_mode_chip.obj, !mc);
     hmi_show(s_state_chip.obj, !mc);
     hmi_show(s_mode_track, mc);
-    segment_style(s_seg[0], s_auto, HMI_WHITE, HMI_ACCENT);
-    segment_style(s_seg[1], !s_auto, HMI_CAUTION_BG, HMI_CAUTION);
+    segment_style(s_seg[0], s_auto, HMI_ACCENT);
+    segment_style(s_seg[1], !s_auto, HMI_CAUTION);
     update_lock();
 
     lv_label_set_text(s_mode_chip.label, s_auto ? "Auto" : "Manual");
@@ -312,25 +310,33 @@ static void shell_timer_cb(lv_timer_t *t)
 
 /* ---- Title bar ---- */
 
-/* Auto | Manual, only with a machine */
+/* White pill with the stroke of the chips */
+static lv_obj_t *bar_pill(lv_obj_t *bar, int32_t w, int32_t gap)
+{
+    lv_obj_t *p = hmi_box(bar, LV_FLEX_FLOW_ROW, gap);
+    lv_obj_set_size(p, w, CHIP_H);
+    lv_obj_set_style_radius(p, CHIP_H / 2, 0);
+    lv_obj_set_style_bg_color(p, HMI_C(HMI_WHITE), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(p, 1, 0);
+    lv_obj_set_style_border_color(p, lv_color_black(), 0);
+    lv_obj_set_style_border_opa(p, HMI_STROKE_OPA, 0);
+    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    return p;
+}
+
+/* Auto | Manual, only with a machine: the mode in force is filled (green, or amber for Manual) */
 static void mode_switch_create(lv_obj_t *bar)
 {
-    s_mode_track = hmi_box(bar, LV_FLEX_FLOW_ROW, 2);
-    lv_obj_set_style_pad_all(s_mode_track, 2, 0);
-    lv_obj_set_style_radius(s_mode_track, 6, 0);
-    lv_obj_set_style_bg_color(s_mode_track, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_mode_track, HMI_TINT_OPA, 0);
-    lv_obj_set_style_border_width(s_mode_track, 1, 0);
-    lv_obj_set_style_border_color(s_mode_track, lv_color_black(), 0);
-    lv_obj_set_style_border_opa(s_mode_track, HMI_STROKE_OPA, 0);
+    s_mode_track = bar_pill(bar, LV_SIZE_CONTENT, 0);
+    lv_obj_set_style_pad_hor(s_mode_track, 3, 0);
     static const char *const names[2] = {"Auto", "Manual"};
     for (int i = 0; i < 2; i++) {
         lv_obj_t *s = hmi_box(s_mode_track, LV_FLEX_FLOW_ROW, 0);
         lv_obj_set_clickable(s, true);
-        lv_obj_set_size(s, MODE_SEG_W, MODE_SEG_H);
-        lv_obj_set_style_radius(s, 4, 0);
-        lv_obj_set_style_border_width(s, 1, 0);
-        lv_obj_set_style_border_color(s, lv_color_black(), 0);
+        lv_obj_set_ext_click_area(s, 8); /* the whole height of the title bar */
+        lv_obj_set_size(s, MODE_SEG_W, CHIP_H - 8);
+        lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(s, mode_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)(i == 0));
         hmi_label(s, names[i], HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2);
@@ -339,23 +345,15 @@ static void mode_switch_create(lv_obj_t *bar)
     hmi_show(s_mode_track, false);
 }
 
-/* The machine's live reading: caption over value and unit, only while the machine gives one */
+/* The machine's live reading: name, then value and unit at the right end */
 static void live_create(lv_obj_t *bar)
 {
-    s_live = hmi_box(bar, LV_FLEX_FLOW_COLUMN, 0);
-    lv_obj_set_size(s_live, LIVE_W, HMI_TITLE_H - 4);
-    lv_obj_set_style_pad_hor(s_live, 12, 0);
-    lv_obj_set_style_radius(s_live, 6, 0);
-    lv_obj_set_style_bg_color(s_live, HMI_C(HMI_WHITE), 0);
-    lv_obj_set_style_bg_opa(s_live, LV_OPA_COVER, 0);
-    lv_obj_set_flex_align(s_live, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    s_live_name = hmi_label(s_live, "", HMI_FS_TINY, HMI_REGULAR, HMI_TEXT_2);
-    lv_obj_t *row = hmi_box(s_live, LV_FLEX_FLOW_ROW, 4);
-    lv_obj_set_width(row, LV_PCT(100));
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    s_live_value = hmi_label(row, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
-    s_live_unit = hmi_label(row, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    lv_obj_set_style_pad_bottom(s_live_unit, 3, 0);
+    s_live = bar_pill(bar, LIVE_W, 5);
+    lv_obj_set_style_pad_hor(s_live, 16, 0);
+    s_live_name = hmi_label(s_live, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    hmi_spacer(s_live);
+    s_live_value = hmi_label(s_live, "", HMI_FS_LARGE, HMI_SEMIBOLD, HMI_TEXT);
+    s_live_unit = hmi_label(s_live, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     hmi_show(s_live, false);
 }
 

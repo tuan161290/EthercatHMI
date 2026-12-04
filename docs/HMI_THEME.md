@@ -77,17 +77,23 @@ Màu trạng thái lấy theo bảng màu hệ thống của WinUI (SystemFillCo
 - **Ba lớp như Windows 11** (người dùng chốt 2026-10-10):
   1. **Nền:** một màu xám đặc `#CCCCCC` cho cả title bar, rail và vùng trang.
   2. **Thẻ:** trắng đặc.
-  3. **Control:** `#FBFBFB`, có viền và mép dưới đậm hơn.
+  3. **Control:** nút, combo và ô nhập (xem mục dưới).
+- **Nút phải nhìn ra ngay là nút** (người dùng yêu cầu 2026-12-04; trước đó nút `#FBFBFB` viền 8 % gần như trùng với thẻ trắng):
+  - Nút và combo (`hmi_control()`, `hmi_dropdown()`) giống phím bấm: nền xám `HMI_BTN` `#E9EDF2`, viền rõ `HMI_BTN_STROKE` `#7A8490`, bo góc 6 px, mép dưới dày 3 px (`hmi_button_edge()`). Khi nhấn thì mép dưới mất và nền sẫm lại `#D3D9E0`.
+  - Nút tô màu (`hmi_filled_button()`: Start, Stop, Save…) cũng có mép dưới 3 px.
+  - Ô ở trang Settings là nút: nền trắng, có viền và mép dưới của nút. Ô chưa làm thì phẳng như thẻ.
+  - Ô nhập số (`hmi_field_style()`) giữ nền `#FBFBFB`, viền nhạt và gạch chân 1 px đậm, để khác với nút.
+  - Không dùng shadow. Thẻ không bao giờ có mép dưới dày.
 - **Lịch sử nền (2026-10-10):**
   - Trước đây nền là ảnh gradient tính lúc khởi động, dithering Bayer xuống RGB565.
   - Người dùng thấy vùng xám bị nhấp nháy, còn thẻ trắng thì không. Giả thuyết (chưa kiểm chứng): pattern dithering 1 pixel gặp kiểu đảo cực tính pixel của LCD.
   - Nay đã bỏ hẳn ảnh nền và dithering, tiết kiệm 1,2 MB PSRAM và khoảng 1 s lúc khởi động. Vẽ lại cũng nhẹ hơn: tô một màu thay vì chép ảnh từ PSRAM.
 - **Thẻ và control đặc** (`bg_opa` `LV_OPA_COVER`), nên vẽ lại không phải trộn alpha với nền.
 - **Viền:** `border_width` 1 với `border_opa`.
-- **Mép dưới của control** (ControlElevationBorder của Windows 11) do `hmi_elevation()` (`hmi_theme.c`) vẽ:
+- **Mép dưới 1 px** của ô nhập, pill và segment đang chọn (ControlElevationBorder của Windows 11) do `hmi_elevation()` (`hmi_theme.c`) vẽ:
   - Là một nét 1 px ở đoạn thẳng của cạnh dưới, vẽ bên trong object trong `LV_EVENT_DRAW_MAIN_END`, nên khung cha không cắt mất như shadow hay outline.
   - Không vẽ khi đang nhấn (control phẳng xuống) và khi nền object trong suốt (segment chưa chọn).
-  - Độ đậm: nút và control 16 %, nút accent 40 %, ô nhập 45 % (`hmi_field_style()`, dùng ở Settings › Servo và Time).
+  - Độ đậm: pill và segment 16 %, ô nhập 45 % (`hmi_field_style()`, dùng ở Settings › Servo và Time).
 - **Không dùng shadow** (tốn CPU trong LVGL). Dialog có thể dùng shadow nhỏ (width ≤ 16).
 - **Bo góc:** 4 px cho control, 8 px cho thẻ, `LV_RADIUS_CIRCLE` cho pill và chip.
 - **Vùng chạm:** tối thiểu 40 px; 44 px trở lên cho jog, Start/Stop và chọn trục.

@@ -663,6 +663,7 @@ static void build_jog(void)
     lv_obj_set_style_pad_hor(field, 12, 0);
     lv_obj_set_style_border_side(field, LV_BORDER_SIDE_FULL, 0);
     s_m.move_value = hmi_label(field, "", HMI_FS_LARGE, HMI_REGULAR, HMI_TEXT);
+    hmi_field_style(field, s_m.move_value, HMI_FIELD_EDIT);
     lv_obj_add_event_cb(field, target_cb, LV_EVENT_CLICKED, NULL);
     target_set_cb(s_target, NULL);
     lv_obj_t *go = hmi_filled_button(move, HMI_TOUCH_H, HMI_ACCENT, 4);

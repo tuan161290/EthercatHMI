@@ -226,6 +226,8 @@ static void header(int n_active)
     b = hmi_control(row, LV_SIZE_CONTENT, 44);
     lv_obj_set_style_pad_hor(b, 16, 0);
     hmi_label(b, "Export", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_OFF);
+    hmi_button_edge(b, 0); /* not available: flat */
+    lv_obj_set_style_border_opa(b, LV_OPA_30, 0);
     lv_obj_add_event_cb(b, export_cb, LV_EVENT_CLICKED, NULL);
 }
 

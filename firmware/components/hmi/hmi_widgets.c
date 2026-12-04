@@ -864,7 +864,7 @@ lv_obj_t *hmi_dropdown(lv_obj_t *parent, int32_t w, const char *options, int sel
     lv_dropdown_set_symbol(dd, NULL);
     lv_dropdown_set_options(dd, options);
     lv_dropdown_set_selected(dd, (uint32_t)(selected < 0 ? 0 : selected));
-    hmi_elevation(dd, HMI_ELEV_OPA);
+    hmi_button_edge(dd, LV_OPA_40);
     lv_obj_t *chev = hmi_icon(dd, HMI_ICON_CHEVRON_DOWN, HMI_ICON_BTN, HMI_TEXT_2);
     lv_obj_align(chev, LV_ALIGN_RIGHT_MID, HMI_ICON_BTN + 8, 0);
     lv_obj_set_user_data(dd, user);
@@ -908,7 +908,7 @@ void hmi_dropdown_set_enabled(lv_obj_t *dd, bool enabled)
         lv_dropdown_close(dd);
     }
     lv_obj_set_state(dd, LV_STATE_DISABLED, !enabled);
-    hmi_elevation(dd, enabled ? HMI_ELEV_OPA : 0);
+    hmi_button_edge(dd, enabled ? LV_OPA_40 : 0);
 }
 
 /* ---- Rollers: choice and date/time pickers ---- */
