@@ -108,7 +108,7 @@ static bool scene(const char *name)
     return false;
 }
 
-/* A machine in Auto stays on Main: every other page is drawn in Manual. */
+/* A machine in Auto has Main and Alarms only: every other page is drawn in Manual. */
 static void set_mode(bool to_auto)
 {
     if (hmi_machine()) {
@@ -215,8 +215,10 @@ int main(int argc, char **argv)
             shot(dir, name);
             continue;
         }
-        set_mode(strcmp(name, "main") == 0);
-        if (!hmi_open_page(strcmp(name, "main_manual") == 0 ? "main" : name)) {
+        set_mode(strcmp(name, "main") == 0 || strcmp(name, "alarms_auto") == 0);
+        if (!hmi_open_page(strcmp(name, "main_manual") == 0   ? "main"
+                           : strcmp(name, "alarms_auto") == 0 ? "alarms"
+                                                              : name)) {
             fprintf(stderr, "unknown page: %s\n", name);
             continue;
         }

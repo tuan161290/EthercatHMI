@@ -6,8 +6,8 @@
  *
  * With a registered machine (hmi_machine.h; user, 2026-12-04) the title bar shows on every page the
  * Auto / Manual switch and the machine's live reading instead of the machine name and the mode and
- * state chips. In Auto the HMI stays on Main: the rail hides every other page and hmi_shell_show()
- * refuses them.
+ * state chips. In Auto only Main and Alarms are available: the rail hides every other page and
+ * hmi_shell_show() refuses them.
  */
 
 #include <stdio.h>
@@ -124,22 +124,21 @@ static void segment_style(lv_obj_t *seg, bool selected, uint32_t fill)
     lv_obj_set_style_text_color(label, HMI_C(selected ? HMI_WHITE : HMI_TEXT_2), 0);
 }
 
-/* A machine in Auto: the operator stays on Main. */
-static bool page_locked(void)
+/* A machine in Auto: the operator has Main and Alarms only. */
+static bool page_locked(hmi_page_t page)
 {
-    return hmi_machine() != NULL && s_auto;
+    return hmi_machine() != NULL && s_auto && page != HMI_PAGE_MAIN && page != HMI_PAGE_ALARMS;
 }
 
 static void update_lock(void)
 {
-    const bool lock = page_locked();
     for (int i = 0; i < HMI_PAGE_COUNT; i++) {
-        if (i != HMI_PAGE_MAIN && s_nav[i].obj) {
-            hmi_show(s_nav[i].obj, !lock);
+        if (s_nav[i].obj) {
+            hmi_show(s_nav[i].obj, !page_locked((hmi_page_t)i));
         }
     }
     /* A dialog (top layer) may belong to the open page: leave the page once it is closed. */
-    if (lock && s_page_area && s_page != HMI_PAGE_MAIN && lv_obj_get_child_count(lv_layer_top()) == 0) {
+    if (s_page_area && page_locked(s_page) && lv_obj_get_child_count(lv_layer_top()) == 0) {
         hmi_shell_show(HMI_PAGE_MAIN);
     }
 }
@@ -516,7 +515,7 @@ void hmi_shell_reload(void)
         s_running = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING;
         update_machine_chips();
     }
-    const hmi_page_t page = page_locked() ? HMI_PAGE_MAIN : s_page;
+    const hmi_page_t page = page_locked(s_page) ? HMI_PAGE_MAIN : s_page;
     s_page = HMI_PAGE_COUNT; /* so hmi_shell_show() builds it again */
     hmi_shell_show(page);
 }
@@ -527,8 +526,8 @@ void hmi_shell_show(hmi_page_t page)
     if (page >= HMI_PAGE_COUNT || (page == s_page && page != HMI_PAGE_SETTINGS)) {
         return;
     }
-    if (page != HMI_PAGE_MAIN && page_locked()) {
-        return; /* Auto: Main only */
+    if (page_locked(page)) {
+        return; /* Auto */
     }
     s_page = page;
     nav_select(page);
@@ -590,7 +589,7 @@ bool hmi_open_page(const char *name)
     if (i == sizeof(s_page_names) / sizeof(s_page_names[0]) || s_page_area == NULL || !lvgl_port_lock(1000)) {
         return false;
     }
-    if (s_page_names[i].page != HMI_PAGE_MAIN && page_locked()) {
+    if (page_locked(s_page_names[i].page)) {
         lvgl_port_unlock();
         return false;
     }

@@ -808,7 +808,7 @@ static int cmd_screenshot(int argc, char **argv)
 static int cmd_page(int argc, char **argv)
 {
     if (argc != 2 || !hmi_open_page(argv[1])) {
-        printf("A machine in Auto stays on Main: switch it to Manual first.\n");
+        printf("A machine in Auto shows only main and alarms: switch it to Manual for the others.\n");
         printf("Use: page main|manual|teach|" PAGE_INTERP "io|alarms|settings|time|servo|ethercat|system|network|info\n");
         return 1;
     }

@@ -75,7 +75,7 @@ void machine_alarm_update(const machine_alarm_spec_t *spec, bool active);
 
 /**
  * With `on`, an alarm leaves the list for the history as soon as its condition is gone, without an
- * acknowledgement. Off by default. For a machine whose operator screen has no Alarms page in Auto.
+ * acknowledgement. Off by default. For a machine whose operator should not have to acknowledge.
  */
 void machine_alarm_auto_clear(bool on);
 

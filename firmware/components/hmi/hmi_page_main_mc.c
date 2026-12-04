@@ -6,8 +6,7 @@
  *   right: Start (only if the machine allows a start from the screen, else a hint
  *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Master (if
  *          the machine has it), Reset counters.
- *   The latest active alarm is shown in red on the state card's note line; a tap opens Alarms, or
- *   in Auto (Main only, hmi_shell.c) its cause and remedy in a dialog.
+ *   The latest active alarm is shown in red on the state card's note line; a tap opens Alarms.
  *   The Auto / Manual switch and the live reading are in the title bar (hmi_shell.c).
  * Polled every POLL_MS; texts change only when they differ (hmi_set_text).
  */
@@ -125,19 +124,8 @@ static void on_master(lv_event_t *e)
 static void on_note(lv_event_t *e)
 {
     (void)e;
-    if (!s_ui.note_is_alarm) {
-        return;
-    }
-    if (!hmi_shell_auto_mode()) {
+    if (s_ui.note_is_alarm) {
         hmi_shell_show(HMI_PAGE_ALARMS);
-        return;
-    }
-    machine_alarm_t a;
-    if (machine_alarm_list(&a, 1) == 1) {
-        char title[MACHINE_ALARM_CODE_LEN + MACHINE_ALARM_TITLE_LEN + 8], body[MACHINE_ALARM_CAUSE_LEN + 256];
-        snprintf(title, sizeof(title), "%s \xC2\xB7 %s", a.code, a.title);
-        snprintf(body, sizeof(body), "%s\n\n%s", a.cause, a.remedy ? a.remedy : "");
-        hmi_confirm(title, body, "OK", false, NULL, NULL);
     }
 }
 

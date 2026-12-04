@@ -160,6 +160,9 @@ static void reset_cb(lv_event_t *e)
 {
     (void)e;
     hmi_alarms_reset_axes();
+    if (hmi_machine()) {
+        (void)hmi_machine_command(HMI_MC_CMD_RESET, NULL, 0); /* the machine's own alarm, as Reset on Main */
+    }
 }
 
 static void select_async(void *arg)

@@ -1,7 +1,7 @@
 /*
  * What a machine app tells the HMI about its machine, so the shared pages show that machine:
- *   - Title bar (every page): the Auto / Manual switch and the live reading. In Auto the HMI stays on
- *     Main and hides the other pages;
+ *   - Title bar (every page): the Auto / Manual switch and the live reading. In Auto the HMI
+ *     shows Main and Alarms only;
  *   - Main: cycle state, step, progress, last result with its measured values, counters,
  *     Stop / Reset (and Start only if the machine allows a start from the screen);
  *   - Manual: motion only in Manual mode while no cycle runs; pills the machine has no use for hidden;
