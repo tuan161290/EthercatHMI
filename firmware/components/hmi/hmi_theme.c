@@ -67,7 +67,7 @@ void hmi_theme_init(void)
     lv_style_set_border_color(&hmi_st_card, lv_color_black());
     lv_style_set_border_opa(&hmi_st_card, HMI_STROKE_OPA);
 
-    /* Buttons and combos: a key on the card or the background; its bottom edge is
+    /* Buttons and combos: tinted, on a card or the background; the bottom edge is
      * hmi_button_edge(). Text fields go through hmi_field_style(). */
     lv_style_init(&hmi_st_control);
     lv_style_set_bg_color(&hmi_st_control, HMI_C(HMI_BTN));

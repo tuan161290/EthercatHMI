@@ -28,12 +28,13 @@
 /* Three layers, as in Windows 11: solid grey background, white cards, controls (docs/HMI_THEME.md 2). */
 #define HMI_BG            (0x010101u * ((CONFIG_HMI_BG_LEVEL * 255 + 50) / 100)) /* 80 %: #CCCCCC */
 #define HMI_CONTROL       0xFBFBFB /* text field fill, one step off the white card */
-/* Buttons look like keys, so nobody takes one for a card (user, 2026-12-04): grey fill, a clear
- * outline and a thick dark bottom edge that goes away while pressed. */
-#define HMI_BTN           0xE9EDF2
-#define HMI_BTN_PRESSED   0xD3D9E0
-#define HMI_BTN_STROKE    0x7A8490
-#define HMI_BTN_EDGE      3        /* px, bottom edge of a button */
+/* Buttons have the Windows 11 shape (thin stroke, 1 px darker bottom edge, flat while pressed) with
+ * a light tint of the accent instead of near-white, so nobody takes one for a card (user,
+ * 2026-12-04; a grey key with a 3 px edge looked old-fashioned). */
+#define HMI_BTN           0xE6F2EB
+#define HMI_BTN_PRESSED   0xD3E7DB
+#define HMI_BTN_STROKE    0xA3CBB4
+#define HMI_BTN_EDGE      1        /* px, bottom edge of a button */
 #define HMI_STROKE_OPA    15       /* black at 6 %: card and control strokes, dividers */
 #define HMI_ELEV_OPA      41       /* black at 16 %: darker bottom edge of a control */
 #define HMI_FIELD_OPA     115      /* black at 45 %: bottom edge of a text field */

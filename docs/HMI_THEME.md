@@ -79,11 +79,12 @@ Màu trạng thái lấy theo bảng màu hệ thống của WinUI (SystemFillCo
   2. **Thẻ:** trắng đặc.
   3. **Control:** nút, combo và ô nhập (xem mục dưới).
 - **Nút phải nhìn ra ngay là nút** (người dùng yêu cầu 2026-12-04; trước đó nút `#FBFBFB` viền 8 % gần như trùng với thẻ trắng):
-  - Nút và combo (`hmi_control()`, `hmi_dropdown()`) giống phím bấm: nền xám `HMI_BTN` `#E9EDF2`, viền rõ `HMI_BTN_STROKE` `#7A8490`, bo góc 6 px, mép dưới dày 3 px (`hmi_button_edge()`). Khi nhấn thì mép dưới mất và nền sẫm lại `#D3D9E0`.
-  - Nút tô màu (`hmi_filled_button()`: Start, Stop, Save…) cũng có mép dưới 3 px.
+  - Nút và combo (`hmi_control()`, `hmi_dropdown()`) có hình dạng của Windows 11: bo góc 6 px, viền mảnh 1 px `HMI_BTN_STROKE` `#A3CBB4`, mép dưới đậm hơn 1 px (`hmi_button_edge()`). Nền pha nhẹ màu nhấn `HMI_BTN` `#E6F2EB` thay cho gần trắng, để khác với thẻ. Khi nhấn thì mép dưới mất và nền sẫm lại `#D3E7DB`.
+  - Đã thử và bỏ cùng ngày: phím xám mép dưới 3 px (người dùng thấy cổ), và nút trắng viền xám đúng chuẩn Windows 11 (lẫn với thẻ ở trang Main).
+  - Nút tô màu (`hmi_filled_button()`: Start, Stop, Save…) cũng có mép dưới 1 px.
   - Ô ở trang Settings là nút: nền trắng, có viền và mép dưới của nút. Ô chưa làm thì phẳng như thẻ.
   - Ô nhập số (`hmi_field_style()`) giữ nền `#FBFBFB`, viền nhạt và gạch chân 1 px đậm, để khác với nút.
-  - Không dùng shadow. Thẻ không bao giờ có mép dưới dày.
+  - Không dùng shadow. Thẻ không bao giờ có mép dưới đậm hay nền pha màu nhấn.
 - **Lịch sử nền (2026-10-10):**
   - Trước đây nền là ảnh gradient tính lúc khởi động, dithering Bayer xuống RGB565.
   - Người dùng thấy vùng xám bị nhấp nháy, còn thẻ trắng thì không. Giả thuyết (chưa kiểm chứng): pattern dithering 1 pixel gặp kiểu đảo cực tính pixel của LCD.
