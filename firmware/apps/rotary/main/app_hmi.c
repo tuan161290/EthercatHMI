@@ -222,8 +222,8 @@ static void status_cb(hmi_mc_status_t *o)
         break;
     }
 
-    /* Heights: the max and min of a finished cycle marked, the one being measured in accent; with
-     * the master check, the difference to the master under each (red when over the deviation) */
+    /* Heights: of a finished cycle each one good or bad (its background on Main; user, 2026-12-04), the
+     * one being measured in accent; with the master check, the difference to the master under each */
     int imax = -1, imin = -1;
     for (int i = 0; i < SEQ_POINTS; i++) {
         if (!s.h_valid[i]) {
@@ -261,10 +261,9 @@ static void status_cb(hmi_mc_status_t *o)
         }
         if (s.h_valid[i]) {
             mm_text(s.h[i], v->value, sizeof(v->value));
-            const bool mb = (m_bad >> i) & 1;
-            v->tone = mb ? HMI_MC_TONE_BAD
-                    : done && (i == imax || i == imin) ? (dh_bad ? HMI_MC_TONE_BAD : HMI_MC_TONE_ACCENT)
-                    : HMI_MC_TONE_NORMAL;
+            const bool bad = ((m_bad >> i) & 1) || (done && dh_bad && (i == imax || i == imin)) ||
+                             ((cfg.flags & SEQ_F_LIMITS) && done && (s.h[i] < cfg.lim_lo || s.h[i] > cfg.lim_hi));
+            v->tone = bad ? HMI_MC_TONE_BAD : done ? HMI_MC_TONE_GOOD : HMI_MC_TONE_NORMAL;
         } else {
             v->value[0] = '\0';
             v->tone = s.state == SEQ_ST_RUNNING && s.point == i ? HMI_MC_TONE_ACCENT : HMI_MC_TONE_DIM;

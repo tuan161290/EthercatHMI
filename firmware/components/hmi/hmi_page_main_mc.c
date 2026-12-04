@@ -20,6 +20,7 @@
 #define CYCLE_MS  50     /* the running cycle time only */
 #define KPI_H     100    /* the counter cards, and Master and Counters 0 beside them */
 #define RIGHT_W   256
+#define TILE_BG   0xF3F3F3 /* a result or height without a verdict yet */
 #define NONE      "\xE2\x80\x94" /* em dash */
 
 typedef struct {
@@ -34,6 +35,7 @@ typedef struct {
     lv_obj_t *kpi_value[4], *kpi_sub[4];
     lv_obj_t *run_btn[2], *run_icon[2], *run_label[2], *run_sub[2]; /* START, STOP */
     int8_t shown_state, shown_result, shown_run;
+    uint8_t shown_tone[HMI_MC_VALUES]; /* hmi_mc_tone_t; 0 = normal, as the tiles are built */
     bool note_is_alarm; /* the note line shows the latest alarm: a tap opens Alarms */
 } ui_t;
 
@@ -166,7 +168,7 @@ static void show_result(const hmi_mc_status_t *st)
     }
     s_ui.shown_result = (int8_t)st->result;
     const char *text = NONE;
-    uint32_t bg = 0xF3F3F3, fg = HMI_TEXT_2;
+    uint32_t bg = TILE_BG, fg = HMI_TEXT_2;
     switch (st->result) {
     case HMI_MC_RES_OK: text = "OK"; bg = HMI_SUCCESS_BG; fg = HMI_SUCCESS; break;
     case HMI_MC_RES_NG: text = "NG"; bg = HMI_CRITICAL_BG; fg = HMI_CRITICAL; break;
@@ -295,7 +297,16 @@ static void refresh(void)
         hmi_set_text(s_ui.val_unit[i], st.values[i].unit);
         lv_obj_set_hidden(s_ui.val_unit[i], !st.values[i].unit[0]);
         hmi_set_text(s_ui.val_caption[i], st.values[i].caption[0] ? st.values[i].caption : " ");
-        lv_obj_set_style_text_color(s_ui.val_value[i], HMI_C(hmi_tone_color(st.values[i].tone)), 0);
+        const uint8_t tone = st.values[i].tone;
+        if (tone != s_ui.shown_tone[i]) {
+            s_ui.shown_tone[i] = tone;
+            lv_obj_set_style_text_color(s_ui.val_value[i], HMI_C(hmi_tone_color(tone)), 0);
+            lv_obj_set_style_bg_color(s_ui.val_tile[i], /* the colours of the result box; seen on the heights only */
+                                      HMI_C(tone == HMI_MC_TONE_GOOD  ? HMI_SUCCESS_BG
+                                            : tone == HMI_MC_TONE_BAD ? HMI_CRITICAL_BG
+                                                                      : TILE_BG),
+                                      0);
+        }
     }
 
     snprintf(t, sizeof(t), "%lu", (unsigned long)st.total);
@@ -367,16 +378,16 @@ static void state_card(lv_obj_t *col)
     lv_obj_set_style_bg_opa(s_ui.progress, LV_OPA_COVER, 0);
 }
 
-/* A light tile of a values card, its lines stacked from the top left. */
-static lv_obj_t *tile_create(lv_obj_t *grid, int col, int row)
+/* A value of a values card, its lines stacked from the top left; `filled`: with a background. */
+static lv_obj_t *tile_create(lv_obj_t *grid, int col, int row, bool filled)
 {
     lv_obj_t *t = hmi_box(grid, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_grid_cell(t, LV_GRID_ALIGN_STRETCH, col, 1, LV_GRID_ALIGN_STRETCH, row, 1);
-    lv_obj_set_style_pad_hor(t, 10, 0);
+    lv_obj_set_style_pad_hor(t, filled ? 10 : 0, 0); /* without one, level with the card title */
     lv_obj_set_style_pad_ver(t, 6, 0);
     lv_obj_set_style_radius(t, 6, 0);
-    lv_obj_set_style_bg_color(t, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(t, 8, 0); /* black at 3 % */
+    lv_obj_set_style_bg_color(t, HMI_C(TILE_BG), 0);
+    lv_obj_set_style_bg_opa(t, filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     return t;
 }
@@ -453,7 +464,8 @@ static void figures(lv_obj_t *col)
     lv_obj_t *grid2 = tile_grid(s_ui.val2_card, cols2);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool first = i < HMI_MC_VALUES_1;
-        lv_obj_t *tile = first ? tile_create(grid1, i % 2, i / 2) : tile_create(grid2, 0, i - HMI_MC_VALUES_1);
+        lv_obj_t *tile = first ? tile_create(grid1, i % 2, i / 2, true)
+                               : tile_create(grid2, 0, i - HMI_MC_VALUES_1, false);
         s_ui.val_tile[i] = tile;
         /* Name as large as the value, at the left of its line (user, 2026-12-04) */
         lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);

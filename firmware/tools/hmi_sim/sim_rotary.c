@@ -52,7 +52,7 @@ static void status_cb(hmi_mc_status_t *o)
         snprintf(o->values[i].caption, sizeof(o->values[i].caption), "P%02d \xC2\xB7%s %s", i + 1,
                  i == 2 ? " max" : i == 0 ? " min" : "", dev[i]);
         snprintf(o->values[i].value, sizeof(o->values[i].value), "%s", h[i]);
-        o->values[i].tone = i == 2 ? HMI_MC_TONE_BAD : i == 0 ? HMI_MC_TONE_ACCENT : HMI_MC_TONE_NORMAL;
+        o->values[i].tone = i == 2 ? HMI_MC_TONE_BAD : HMI_MC_TONE_GOOD;
     }
     snprintf(o->values[4].name, sizeof(o->values[4].name), "\xCE\x94H");
     snprintf(o->values[4].caption, sizeof(o->values[4].caption), "Max \xE2\x88\x92 min");
