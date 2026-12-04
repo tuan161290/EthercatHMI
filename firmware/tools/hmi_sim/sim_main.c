@@ -83,6 +83,18 @@ static bool open_dropdown(lv_obj_t *obj)
 /* Scenes: a page with something done on it. Both are on Manual > Interpolation (CONFIG_ECAT_PATH). */
 static bool scene(const char *name)
 {
+    if (strcmp(name, "splash") == 0 || strcmp(name, "splash_start") == 0) { /* start-up screen, late or early */
+        hmi_splash_create();
+        hmi_splash_run();
+        pump(strcmp(name, "splash") == 0 ? CONFIG_HMI_SPLASH_MS - 300 : 1500);
+        return true;
+    }
+    if (strcmp(name, "splash_end") == 0) { /* must be the Main page again */
+        hmi_splash_create();
+        hmi_splash_run();
+        pump(CONFIG_HMI_SPLASH_MS + 500);
+        return true;
+    }
 #if CONFIG_ECAT_PATH
     lv_obj_t *scr = lv_screen_active();
     if (strcmp(name, "interp_run") == 0) {

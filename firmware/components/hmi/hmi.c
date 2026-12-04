@@ -136,6 +136,7 @@ esp_err_t hmi_start(const hmi_config_t *cfg)
     }
     hmi_theme_init();
     hmi_shell_create();
+    hmi_splash_create(); /* over the shell until hmi_splash_run() has counted down */
     hmi_touchlog_start(indev);
     hmi_touch_slide_cancel(indev);
     hmi_screen_start(indev);
@@ -152,6 +153,7 @@ esp_err_t hmi_start(const hmi_config_t *cfg)
     lvgl_port_lock(0);
     lv_display_remove_event_cb_with_user_data(disp, first_frame_cb, NULL);
     err = hmi_display_light();
+    hmi_splash_run();
     lvgl_port_unlock();
     vSemaphoreDelete(s_first_frame);
     s_first_frame = NULL;

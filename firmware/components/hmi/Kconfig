@@ -11,6 +11,14 @@ menu "HMI (LVGL)"
             Green as in the reference screenshot. 0x005FB8 is the Windows default blue,
             which keeps the accent apart from the green "running/OK" status colour.
 
+    config HMI_SPLASH_MS
+        int "Start-up screen (ms, 0 = none)"
+        range 0 30000
+        default 5000
+        help
+            Company logo and start-up log, shown this long before the Main page. The bus and the
+            machine start behind it.
+
     config HMI_DEMO_DATA
         bool "Show the mockup's demo values"
         default y

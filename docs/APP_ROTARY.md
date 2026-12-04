@@ -90,6 +90,11 @@ App đăng ký máy với HMI dùng chung qua `hmi_machine_register()` (`compone
 - R07 (PLC không trả lời) tự hết khi PLC trả lời lại liên tục 1 s và EMG đã nhả. Máy chỉ về trạng thái chờ, không tự chạy.
 - Vẫn phải bấm Reset: R01 (EMG), R02–R05, R08, lỗi driver khác (quá dòng, quá tải…) và A2xx (trục bị dừng).
 
+**Màn hình khởi động** (từ 2026-12-04, `components/hmi/hmi_splash.c`, có ở mọi app):
+- Logo và tên công ty bên trái, nhật ký khởi động bên phải: firmware, chip, bộ nhớ, cài đặt đã lưu, đồng hồ, mạng, EtherCAT, máy, alarm. Các dòng hiện lần lượt và tiếp tục cập nhật theo trạng thái thật.
+- Sau 5 s (`CONFIG_HMI_SPLASH_MS`, 0 = tắt) thì vào trang Main. EtherCAT và máy vẫn khởi động bình thường phía sau. Nếu chu trình bắt đầu trong lúc đó (hai nút start) thì vào Main ngay để có nút STOP.
+- Đổi logo: thay `components/hmi/images/hoyeon_logo.png` rồi chạy `tools/logo2bin.ps1`.
+
 **Auto / Manual** (mặc định là Auto khi bật máy):
 - Ở Auto màn hình chỉ có trang Main và Alarms (từ 2026-12-04): rail ẩn Manual, IO monitor và Settings. Đang ở trang bị ẩn mà chuyển sang Auto thì màn hình tự về Main; thay đổi chưa bấm Save ở trang đó bị bỏ. Nếu có hộp thoại đang mở thì về Main sau khi đóng hộp thoại. Lệnh console `page` và `bench` cũng không mở được các trang bị ẩn khi ở Auto.
 - Nút Reset trên trang Alarms cũng xóa alarm của máy (R01–R08), như Reset trên Main.

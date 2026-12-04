@@ -421,5 +421,12 @@ void hmi_cpu_start(lv_display_t *disp);
 /** Record touches for the console command 'touchlog' (hmi_touchlog.c); `indev` may be NULL. */
 void hmi_touchlog_start(lv_indev_t *indev);
 
+/**
+ * Start-up screen with the company logo and the start-up log (hmi_splash.c): create it over the shell,
+ * then start its CONFIG_HMI_SPLASH_MS once the backlight is on. LVGL lock held.
+ */
+void hmi_splash_create(void);
+void hmi_splash_run(void);
+
 /** Seqlock read of the last hmi_publish_bus_status(). @return false if nothing published yet. */
 bool hmi_bus_status_read(hmi_bus_status_t *out);
