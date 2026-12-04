@@ -41,7 +41,7 @@ static void status_cb(hmi_mc_status_t *o)
              s_auto ? "Press START or both start buttons" : "Manual mode \xC2\xB7 start disabled");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
-    snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm vs master (\xC2\xB1" "0.05)");
+    snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm\nvs master \xC2\xB1" "0.05");
     snprintf(o->values_title, sizeof(o->values_title), "Heights, vs master \xC2\xB1" "0.05 (mm)");
     snprintf(o->values2_title, sizeof(o->values2_title), "Spread (mm)");
     static const char *const h[4] = {"-15.41", "-15.40", "-15.36", "-15.41"};

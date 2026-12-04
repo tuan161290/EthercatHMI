@@ -68,7 +68,7 @@ typedef struct {
     uint8_t progress;       /*!< Cycle progress, 0..100 % */
     uint32_t cycle_ms;      /*!< Running: time so far; otherwise the last cycle */
     uint8_t result;         /*!< hmi_mc_result_t of the last cycle */
-    char result_detail[48]; /*!< One line under the result, e.g. the measured difference */
+    char result_detail[48]; /*!< Under the result, lines of about 15 characters, e.g. the measured difference */
     char values_title[40];  /*!< Title over the first HMI_MC_VALUES_1 values */
     char values2_title[16]; /*!< Title over the other values; "" = none */
     uint8_t n_values;

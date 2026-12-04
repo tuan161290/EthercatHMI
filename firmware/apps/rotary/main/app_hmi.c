@@ -188,14 +188,14 @@ static void status_cb(hmi_mc_status_t *o)
             }
         }
         if (first >= 0 && dh_bad) {
-            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s > %s mm \xC2\xB7 P%02d off master", a, b,
+            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s > %s\nP%02d off master", a, b,
                      first + 1);
         } else if (first >= 0) {
             sdev_text(s.m_dev[first], a, sizeof(a));
             mm_text(m.dev[first], b, sizeof(b));
-            fit(o->result_detail, sizeof(o->result_detail), "P%02d %s mm vs master (\xC2\xB1%s)", first + 1, a, b);
+            fit(o->result_detail, sizeof(o->result_detail), "P%02d %s mm\nvs master \xC2\xB1%s", first + 1, a, b);
         } else {
-            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s %s %s mm", a, dh_bad ? ">" : "\xE2\x89\xA4",
+            fit(o->result_detail, sizeof(o->result_detail), "\xCE\x94H %s %s %s", a, dh_bad ? ">" : "\xE2\x89\xA4",
                      b);
         }
         break;
