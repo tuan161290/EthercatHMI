@@ -1,8 +1,8 @@
 /*
  * Main page of a registered machine (hmi_machine.h): the same layout as the mockup's "MAIN — Auto"
  * (hmi_page_main.c), filled from the machine:
- *   left:  state card (state, step, note, progress), last result with the measured
- *          values, production figures (total, OK, NG, cycle time);
+ *   left:  state card (state, step, note, progress), and one card with the last result, the
+ *          measured values and the production figures (total, OK, NG, cycle time);
  *   right: Start (only if the machine allows a start from the screen, else a hint
  *          to use the machine's buttons), Stop, ORG (if the machine has it), Reset, Master (if
  *          the machine has it), Reset counters.
@@ -19,10 +19,9 @@
 
 #define POLL_MS   200
 #define CYCLE_MS  50     /* the running cycle time only */
-#define KPI_H     100    /* the counter cards, and Counters 0 beside them */
+#define FIG_PAD   12     /* padding of the figures card */
+#define KPI_H     102    /* Master and Counters 0; the counter tiles beside them plus the card padding */
 #define RIGHT_W   256
-#define RESULT_W  176
-#define VALUES2_W 140    /* the second values card */
 #define NONE      "\xE2\x80\x94" /* em dash */
 
 typedef struct {
@@ -31,7 +30,7 @@ typedef struct {
     lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
     lv_obj_t *state, *step, *note, *progress;
     lv_obj_t *res_box, *res_label, *res_detail;
-    lv_obj_t *val_title, *val2_card, *val2_title;
+    lv_obj_t *val_title, *val2_title;
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
     lv_obj_t *kpi_value[4], *kpi_sub[4];
     lv_obj_t *run_btn[2], *run_icon[2], *run_label[2], *run_sub[2]; /* START, STOP */
@@ -295,8 +294,7 @@ static void refresh(void)
 
     show_result(&st);
     hmi_set_text(s_ui.val_title, st.values_title[0] ? st.values_title : "Values");
-    hmi_set_text(s_ui.val2_title, st.values2_title);
-    lv_obj_set_hidden(s_ui.val2_card, st.n_values <= HMI_MC_VALUES_1);
+    hmi_set_text(s_ui.val2_title, st.values2_title[0] ? st.values2_title : " ");
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool used = i < st.n_values;
         lv_obj_set_hidden(s_ui.val_tile[i], !used);
@@ -378,62 +376,73 @@ static void state_card(lv_obj_t *col)
     lv_obj_set_style_bg_opa(s_ui.progress, LV_OPA_COVER, 0);
 }
 
-/* A card with a title over a grid for value tiles. */
-static lv_obj_t *values_card(lv_obj_t *row, const int32_t *cols, lv_obj_t **title, lv_obj_t **grid)
+/* A light tile of the figures card, its lines stacked from the top left. */
+static lv_obj_t *tile_create(lv_obj_t *grid, int col, int row, int rows)
 {
-    static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    lv_obj_t *c = hmi_card(row, 12, 12, 8);
-    lv_obj_set_height(c, LV_PCT(100));
-    *title = hmi_label(c, "", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
-    *grid = hmi_box(c, -1, 0);
-    lv_obj_set_width(*grid, LV_PCT(100));
-    lv_obj_set_flex_grow(*grid, 1);
-    lv_obj_set_grid_dsc_array(*grid, cols, rows);
-    lv_obj_set_style_pad_column(*grid, 8, 0);
-    lv_obj_set_style_pad_row(*grid, 8, 0);
-    return c;
+    lv_obj_t *t = hmi_box(grid, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_grid_cell(t, LV_GRID_ALIGN_STRETCH, col, 1, LV_GRID_ALIGN_STRETCH, row, rows);
+    lv_obj_set_style_pad_hor(t, 10, 0);
+    lv_obj_set_style_pad_ver(t, 6, 0);
+    lv_obj_set_style_radius(t, 6, 0);
+    lv_obj_set_style_bg_color(t, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(t, 8, 0); /* black at 3 % */
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    return t;
 }
 
-static void result_row(lv_obj_t *col)
+static lv_obj_t *grid_title(lv_obj_t *grid, int col, int cols, const char *text)
 {
-    lv_obj_t *row = hmi_box(col, LV_FLEX_FLOW_ROW, 10);
-    lv_obj_set_width(row, LV_PCT(100));
-    lv_obj_set_flex_grow(row, 1);
+    lv_obj_t *l = hmi_label(grid, text, HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    lv_obj_set_grid_cell(l, LV_GRID_ALIGN_STRETCH, col, cols, LV_GRID_ALIGN_START, 0, 1);
+    return l;
+}
 
-    /* Last result */
-    lv_obj_t *c = hmi_card(row, 12, 14, 8);
-    lv_obj_set_size(c, RESULT_W, LV_PCT(100));
-    hmi_label(c, "Last result", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    s_ui.res_box = hmi_box(c, LV_FLEX_FLOW_ROW, 0);
-    lv_obj_set_width(s_ui.res_box, LV_PCT(100));
-    lv_obj_set_flex_grow(s_ui.res_box, 1);
-    lv_obj_set_style_radius(s_ui.res_box, 8, 0);
+static void kpi(lv_obj_t *grid, int i, const char *caption, uint32_t color)
+{
+    lv_obj_t *t = tile_create(grid, i, 3, 1);
+    hmi_label(t, caption, HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    s_ui.kpi_value[i] = hmi_label(t, NONE, HMI_FS_HEAD, HMI_SEMIBOLD, color);
+    s_ui.kpi_sub[i] = hmi_label(t, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+}
+
+/*
+ * Every figure in one card on one grid of four equal columns, so they line up (user, 2026-12-04):
+ *   Last result | Heights ...         | dH
+ *   result      | value 1  | value 2  | value 5
+ *   (2 rows)    | value 3  | value 4  | value 6
+ *   Total       | OK       | NG       | Cycle time
+ */
+static void figures_card(lv_obj_t *col)
+{
+    static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static const int32_t rows[] = {LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_FR(1), KPI_H - FIG_PAD, LV_GRID_TEMPLATE_LAST};
+    lv_obj_t *card = hmi_card(col, FIG_PAD, FIG_PAD, 0);
+    lv_obj_set_width(card, LV_PCT(100));
+    lv_obj_set_flex_grow(card, 1);
+    lv_obj_t *grid = hmi_box(card, -1, 0);
+    lv_obj_set_width(grid, LV_PCT(100));
+    lv_obj_set_flex_grow(grid, 1);
+    lv_obj_set_grid_dsc_array(grid, cols, rows);
+    lv_obj_set_style_pad_column(grid, 8, 0);
+    lv_obj_set_style_pad_row(grid, 8, 0);
+
+    grid_title(grid, 0, 1, "Last result");
+    s_ui.val_title = grid_title(grid, 1, 2, "Values");
+    s_ui.val2_title = grid_title(grid, 3, 1, "");
+
+    s_ui.res_box = tile_create(grid, 0, 1, 2);
     lv_obj_set_style_bg_opa(s_ui.res_box, LV_OPA_COVER, 0);
     lv_obj_set_flex_align(s_ui.res_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_ui.res_box, 4, 0);
     s_ui.res_label = hmi_label(s_ui.res_box, NONE, HMI_FS_HUGE, HMI_SEMIBOLD, HMI_TEXT_2);
-    s_ui.res_detail = hmi_label(c, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    s_ui.res_detail = hmi_label(s_ui.res_box, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_width(s_ui.res_detail, LV_PCT(100));
+    lv_obj_set_style_text_align(s_ui.res_detail, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_ui.res_detail, LV_LABEL_LONG_MODE_WRAP);
 
-    /* Measured values: 2 x 2 tiles, and what is derived from them in a card of its own (user, 2026-12-04) */
-    static const int32_t cols1[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    static const int32_t cols2[] = {LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    lv_obj_t *grid1, *grid2;
-    c = values_card(row, cols1, &s_ui.val_title, &grid1);
-    lv_obj_set_flex_grow(c, 1);
-    s_ui.val2_card = values_card(row, cols2, &s_ui.val2_title, &grid2);
-    lv_obj_set_width(s_ui.val2_card, VALUES2_W);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool first = i < HMI_MC_VALUES_1;
-        const int c_i = first ? i % 2 : 0, r_i = first ? i / 2 : i - HMI_MC_VALUES_1;
-        lv_obj_t *tile = hmi_box(first ? grid1 : grid2, LV_FLEX_FLOW_COLUMN, 0);
-        lv_obj_set_grid_cell(tile, LV_GRID_ALIGN_STRETCH, c_i, 1, LV_GRID_ALIGN_STRETCH, r_i, 1);
-        lv_obj_set_style_pad_hor(tile, 10, 0);
-        lv_obj_set_style_pad_ver(tile, 6, 0);
-        lv_obj_set_style_radius(tile, 6, 0);
-        lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(tile, 8, 0); /* black at 3 % */
-        lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_t *tile = tile_create(grid, first ? 1 + i % 2 : 3, first ? 1 + i / 2 : 1 + i - HMI_MC_VALUES_1, 1);
         s_ui.val_tile[i] = tile;
         s_ui.val_name[i] = hmi_label(tile, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
         lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);
@@ -442,16 +451,13 @@ static void result_row(lv_obj_t *col)
         s_ui.val_unit[i] = hmi_label(vr, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
         lv_obj_set_style_pad_bottom(s_ui.val_unit[i], 3, 0);
     }
-}
 
-static void kpi(lv_obj_t *parent, int i, const char *caption, uint32_t color)
-{
-    lv_obj_t *c = hmi_card(parent, 10, 12, 2);
-    lv_obj_set_flex_grow(c, 1);
-    lv_obj_set_size(c, 0, LV_PCT(100)); /* share the row equally, whatever the text */
-    hmi_label(c, caption, HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    s_ui.kpi_value[i] = hmi_label(c, NONE, HMI_TITLE_PX, HMI_SEMIBOLD, color);
-    s_ui.kpi_sub[i] = hmi_label(c, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    kpi(grid, 0, "Total", HMI_TEXT);
+    kpi(grid, 1, "OK", HMI_SUCCESS);
+    kpi(grid, 2, "NG", HMI_CRITICAL);
+    kpi(grid, 3, "Cycle time", HMI_TEXT);
+    hmi_set_text(s_ui.kpi_sub[0], "Since reset");
+    hmi_set_text(s_ui.kpi_sub[3], "Last cycle");
 }
 
 /* A row of the right column that takes a share of the free height (at least min_h). */
@@ -497,7 +503,7 @@ static void run_button(lv_obj_t *row, int k, hmi_icon_t icon, const char *text, 
 /*
  * Right column: START and STOP side by side (a machine without a start from
  * the screen gets its start hint and Stop instead); ORG and Reset; Counters 0 at the bottom, as
- * high as the counter cards beside it. START / STOP and ORG / Reset share the free height.
+ * level with the counter tiles beside it. START / STOP and ORG / Reset share the free height.
  */
 static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 {
@@ -533,7 +539,7 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
     row_button(row, HMI_ICON_RESET, "Reset", false, on_reset);
 
     row = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
-    lv_obj_set_size(row, LV_PCT(100), KPI_H); /* level with the counter cards */
+    lv_obj_set_size(row, LV_PCT(100), KPI_H); /* level with the counter tiles */
     if (mc->master_text) {
         row_button(row, NO_ICON, "Master", false, on_master);
     }
@@ -571,15 +577,7 @@ void hmi_page_main_mc_create(lv_obj_t *page)
     lv_obj_set_height(left, LV_PCT(100));
     lv_obj_set_flex_grow(left, 1);
     state_card(left);
-    result_row(left);
-    lv_obj_t *kpis = hmi_box(left, LV_FLEX_FLOW_ROW, 10);
-    lv_obj_set_size(kpis, LV_PCT(100), KPI_H);
-    kpi(kpis, 0, "Total", HMI_TEXT);
-    kpi(kpis, 1, "OK", HMI_SUCCESS);
-    kpi(kpis, 2, "NG", HMI_CRITICAL);
-    kpi(kpis, 3, "Cycle time", HMI_TEXT);
-    hmi_set_text(s_ui.kpi_sub[0], "Since the last reset");
-    hmi_set_text(s_ui.kpi_sub[3], "Last cycle");
+    figures_card(left);
 
     lv_obj_t *right = hmi_box(body, LV_FLEX_FLOW_COLUMN, 10);
     lv_obj_set_size(right, RIGHT_W, LV_PCT(100));

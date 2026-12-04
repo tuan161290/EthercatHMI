@@ -49,7 +49,7 @@ typedef enum {
     HMI_MC_TONE_DIM,    /*!< grey: not measured yet */
 } hmi_mc_tone_t;
 
-#define HMI_MC_VALUES 6 /* on Main: the first HMI_MC_VALUES_1 in one card, the rest in a second card */
+#define HMI_MC_VALUES 6 /* on Main: the first HMI_MC_VALUES_1 as 2 x 2 tiles, the rest in a column beside them */
 #define HMI_MC_VALUES_1 4
 
 typedef struct {
@@ -68,8 +68,8 @@ typedef struct {
     uint32_t cycle_ms;      /*!< Running: time so far; otherwise the last cycle */
     uint8_t result;         /*!< hmi_mc_result_t of the last cycle */
     char result_detail[48]; /*!< One line under the result, e.g. the measured difference */
-    char values_title[40];  /*!< Title of the values card */
-    char values2_title[16]; /*!< Title of the second values card (shown if n_values > HMI_MC_VALUES_1) */
+    char values_title[40];  /*!< Title over the first HMI_MC_VALUES_1 values */
+    char values2_title[16]; /*!< Title over the other values; "" = none */
     uint8_t n_values;
     hmi_mc_value_t values[HMI_MC_VALUES];
     uint32_t total, ok, ng;
