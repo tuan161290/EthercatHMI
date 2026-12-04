@@ -472,8 +472,10 @@ static void rail_create(lv_obj_t *scr)
     lv_obj_t *rail = hmi_box(scr, LV_FLEX_FLOW_COLUMN, 4);
     lv_obj_set_pos(rail, 0, HMI_TITLE_H);
     lv_obj_set_size(rail, HMI_RAIL_W, BOARD_LCD_V_RES - HMI_TITLE_H);
-    lv_obj_set_style_pad_top(rail, 6, 0);
-    lv_obj_set_style_pad_bottom(rail, 8, 0);
+    /* Level with the cards of the page: first item with their top edge (page padding 10 + header 44
+     * + gap 12), Settings with their bottom edge (user, 2026-12-04). */
+    lv_obj_set_style_pad_top(rail, 10 + 44 + 12, 0);
+    lv_obj_set_style_pad_bottom(rail, 14, 0);
     lv_obj_set_flex_align(rail, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     for (int i = HMI_PAGE_MAIN; i < HMI_PAGE_SETTINGS; i++) {
         nav_item_create(&s_nav[i], rail, (hmi_page_t)i);
