@@ -86,6 +86,7 @@ typedef struct {
     uint32_t elapsed_ms;     /*!< Of the running cycle */
     bool force;              /*!< Outputs forced (HMI IO monitor or console "seq out") */
     bool org;                /*!< The running sequence is ORG (return to origin), not a measuring cycle */
+    bool at_origin;          /*!< Referenced and standing at the work position */
     char org_why[48];        /*!< Why ORG is not possible now; "" = possible */
     bool master_run;         /*!< The running cycle measures the master part */
     bool m_used;             /*!< The last cycle was compared with the master */

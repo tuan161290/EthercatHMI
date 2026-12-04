@@ -74,6 +74,7 @@ typedef struct {
     uint8_t n_values;
     hmi_mc_value_t values[HMI_MC_VALUES];
     uint32_t total, ok, ng;
+    bool at_origin;         /*!< Standing at the origin: ORG on Main is filled */
     bool force;             /*!< Outputs forced from the IO monitor */
     hmi_mc_value_t live;    /*!< A live reading shown in the title bar (e.g. the gauge now); name "" = none */
 } hmi_mc_status_t;

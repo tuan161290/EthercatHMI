@@ -37,6 +37,7 @@ static void status_cb(hmi_mc_status_t *o)
 {
     o->state = s_auto ? HMI_MC_READY : HMI_MC_NOT_READY;
     o->auto_mode = s_auto;
+    o->at_origin = s_auto; /* so main and main_manual show both looks of ORG */
     snprintf(o->step, sizeof(o->step),
              s_auto ? "Press START or both start buttons" : "Manual mode \xC2\xB7 start disabled");
     o->cycle_ms = 6420;

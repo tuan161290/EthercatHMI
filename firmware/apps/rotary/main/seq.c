@@ -1046,6 +1046,21 @@ static bool far_from_home(void)
     return s_since_ref >= REHOME_CYCLES || (s_turn > 0 && (p < 0 ? -p : p) > REHOME_TURNS * s_turn);
 }
 
+/* Referenced and at rest within 1 degree of the work position (whatever the whole turns). */
+static bool at_origin(void)
+{
+    const ecat_axis_status_t *a = axis();
+    if (!s_ref || a == NULL || !a->available || a->busy || a->job != ECAT_JOB_IDLE || s_pts.n_points == 0 || work_moved()) {
+        return false;
+    }
+    int64_t d = (int64_t)a->position - s_pts.pt[work_point()].pos[0];
+    if (s_turn > 0) {
+        d = mod_turn(d);
+        d = d > s_turn / 2 ? d - s_turn : d;
+    }
+    return (d < 0 ? -d : d) <= (int64_t)(upr() / 360u);
+}
+
 static void step(uint16_t in, bool plc_ok)
 {
     const seq_cfg_t *c = &s_cfg;
@@ -1424,6 +1439,7 @@ static void seq_task(void *arg)
         s_pub.auto_mode = s_auto;
         s_pub.force = s_force_out >= 0 && s_step == ST_IDLE;
         s_pub.org = s_org;
+        s_pub.at_origin = at_origin();
         s_pub.master_run = s_master_run;
         const char *org_why = s_step == ST_IDLE ? org_not_ready(&c, in, plc_ok) : "A cycle is running";
         if (s_step == ST_ALARM) {

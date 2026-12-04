@@ -109,6 +109,7 @@ static void status_cb(hmi_mc_status_t *o)
     o->state = s.state; /* same order as hmi_mc_state_t */
     o->auto_mode = s.auto_mode;
     o->force = s.force;
+    o->at_origin = s.at_origin;
     o->total = s.total;
     o->ok = s.ok;
     o->ng = s.ng;

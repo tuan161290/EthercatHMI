@@ -21,7 +21,11 @@
 #define KPI_H     100    /* the counter cards, and Master and Counters 0 beside them */
 #define RIGHT_W   256
 #define TILE_BG   0xF3F3F3 /* a result or height without a verdict yet */
+#define C_ORG     0x4682B4 /* SteelBlue */
+#define C_RESET   0xE06C00 /* orange */
 #define NONE      "\xE2\x80\x94" /* em dash */
+
+enum { ACT_START, ACT_STOP, ACT_ORG, ACT_RESET, ACT_COUNT };
 
 typedef struct {
     lv_obj_t *root;
@@ -33,8 +37,8 @@ typedef struct {
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
     lv_obj_t *val_caption[HMI_MC_VALUES];
     lv_obj_t *kpi_value[4], *kpi_sub[4];
-    lv_obj_t *run_btn[2], *run_icon[2], *run_label[2], *run_sub[2]; /* START, STOP */
-    int8_t shown_state, shown_result, shown_run;
+    lv_obj_t *act_btn[ACT_COUNT], *act_icon[ACT_COUNT], *act_label[ACT_COUNT], *act_sub[ACT_COUNT];
+    int8_t shown_state, shown_result, shown_act[ACT_COUNT]; /* -1 = nothing shown yet */
     uint8_t shown_tone[HMI_MC_VALUES]; /* hmi_mc_tone_t; 0 = normal, as the tiles are built */
     bool note_is_alarm; /* the note line shows the latest alarm: a tap opens Alarms */
 } ui_t;
@@ -243,30 +247,30 @@ static void show_note(const hmi_mc_status_t *st)
     lv_obj_set_style_text_color(s_ui.note, HMI_C(st->state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION), 0);
 }
 
-/* START / STOP show the state: the one that applies is filled, the other outlined. */
-static void show_run(const hmi_mc_status_t *st)
+/* START, STOP, ORG and RESET show the state: the ones that apply are filled, the others outlined in
+ * their colour (ORG and RESET: user, 2026-12-04). */
+static void show_actions(const hmi_mc_status_t *st)
 {
-    if (s_ui.run_btn[0] == NULL) {
-        return;
-    }
+    static const uint32_t colors[ACT_COUNT] = {HMI_SUCCESS, HMI_CRITICAL, C_ORG, C_RESET};
+    static const char *const subs[ACT_COUNT] = {"Running", "Stopped", "At origin", "Alarm"};
+    int alarms = 0;
+    machine_alarm_counts(&alarms, NULL, NULL);
     const bool running = st->state == HMI_MC_RUNNING;
-    if (s_ui.shown_run == (int8_t)running) {
-        return;
-    }
-    s_ui.shown_run = (int8_t)running;
-    static const uint32_t colors[2] = {HMI_SUCCESS, HMI_CRITICAL};
-    static const char *const subs[2] = {"Running", "Stopped"};
-    for (int k = 0; k < 2; k++) {
-        const bool on = (k == 0) == running;
-        lv_obj_set_style_bg_color(s_ui.run_btn[k], HMI_C(on ? colors[k] : HMI_WHITE), 0);
-        lv_obj_set_style_border_width(s_ui.run_btn[k], 2, 0);
-        lv_obj_set_style_border_color(s_ui.run_btn[k], HMI_C(colors[k]), 0);
-        lv_obj_set_style_border_opa(s_ui.run_btn[k], LV_OPA_COVER, 0);
-        const uint32_t fg = on ? HMI_WHITE : colors[k];
-        hmi_icon_set_color(s_ui.run_icon[k], fg);
-        lv_obj_set_style_text_color(s_ui.run_label[k], HMI_C(fg), 0);
-        lv_obj_set_style_text_color(s_ui.run_sub[k], HMI_C(fg), 0);
-        hmi_set_text(s_ui.run_sub[k], on ? subs[k] : " ");
+    const bool on[ACT_COUNT] = {running, !running, st->at_origin, alarms > 0 || st->state == HMI_MC_ALARM};
+    for (int k = 0; k < ACT_COUNT; k++) {
+        if (s_ui.act_btn[k] == NULL || s_ui.shown_act[k] == (int8_t)on[k]) {
+            continue;
+        }
+        s_ui.shown_act[k] = (int8_t)on[k];
+        lv_obj_set_style_bg_color(s_ui.act_btn[k], HMI_C(on[k] ? colors[k] : HMI_WHITE), 0);
+        lv_obj_set_style_border_width(s_ui.act_btn[k], 2, 0);
+        lv_obj_set_style_border_color(s_ui.act_btn[k], HMI_C(colors[k]), 0);
+        lv_obj_set_style_border_opa(s_ui.act_btn[k], LV_OPA_COVER, 0);
+        const uint32_t fg = on[k] ? HMI_WHITE : colors[k];
+        hmi_icon_set_color(s_ui.act_icon[k], fg);
+        lv_obj_set_style_text_color(s_ui.act_label[k], HMI_C(fg), 0);
+        lv_obj_set_style_text_color(s_ui.act_sub[k], HMI_C(fg), 0);
+        hmi_set_text(s_ui.act_sub[k], on[k] ? subs[k] : " ");
     }
 }
 
@@ -326,7 +330,7 @@ static void refresh(void)
     }
     show_cycle(&st);
 
-    show_run(&st);
+    show_actions(&st);
 }
 
 static void poll_cb(lv_timer_t *t)
@@ -497,34 +501,28 @@ static lv_obj_t *grow_row(lv_obj_t *col, int32_t min_h, int grow)
     return row;
 }
 
-#define NO_ICON (-1)
-
-static lv_obj_t *row_button(lv_obj_t *row, int icon, const char *text, bool strong, lv_event_cb_t cb)
+static void row_button(lv_obj_t *row, const char *text, lv_event_cb_t cb)
 {
     lv_obj_t *b = hmi_control(row, 0, LV_PCT(100));
     lv_obj_set_flex_grow(b, 1);
-    if (icon != NO_ICON) {
-        hmi_icon(b, (hmi_icon_t)icon, HMI_ICON_BTN, HMI_TEXT);
-    }
-    hmi_label(b, text, HMI_FS_LARGE, strong ? HMI_SEMIBOLD : HMI_REGULAR, HMI_TEXT);
+    hmi_label(b, text, HMI_FS_LARGE, HMI_REGULAR, HMI_TEXT);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    return b;
 }
 
-/* START or STOP: icon over the word, and the state ("Running" / "Stopped") under it when it applies. */
-static void run_button(lv_obj_t *row, int k, hmi_icon_t icon, const char *text, lv_event_cb_t cb)
+/* START, STOP, ORG or RESET: icon over the word, and the state ("Running", ...) under it when it applies. */
+static void action_button(lv_obj_t *row, int k, hmi_icon_t icon, const char *text, lv_event_cb_t cb)
 {
-    lv_obj_t *b = hmi_filled_button(row, LV_PCT(100), k == 0 ? HMI_SUCCESS : HMI_CRITICAL, 8);
+    lv_obj_t *b = hmi_filled_button(row, LV_PCT(100), HMI_WHITE, 8); /* colours: show_actions() */
     lv_obj_set_flex_grow(b, 1);
     lv_obj_set_width(b, 0);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(b, 4, 0);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    s_ui.run_btn[k] = b;
-    s_ui.run_icon[k] = hmi_icon(b, icon, 26, HMI_WHITE);
-    s_ui.run_label[k] = hmi_label(b, text, HMI_TITLE_PX, HMI_SEMIBOLD, HMI_WHITE);
-    s_ui.run_sub[k] = hmi_label(b, " ", HMI_FS_SMALL, HMI_SEMIBOLD, HMI_WHITE);
+    s_ui.act_btn[k] = b;
+    s_ui.act_icon[k] = hmi_icon(b, icon, 26, HMI_WHITE);
+    s_ui.act_label[k] = hmi_label(b, text, HMI_TITLE_PX, HMI_SEMIBOLD, HMI_WHITE);
+    s_ui.act_sub[k] = hmi_label(b, " ", HMI_FS_SMALL, HMI_SEMIBOLD, HMI_WHITE);
 }
 
 /*
@@ -536,8 +534,8 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 {
     if (mc->screen_start) {
         lv_obj_t *run = grow_row(col, 120, 3);
-        run_button(run, 0, HMI_ICON_PLAY, "START", on_start);
-        run_button(run, 1, HMI_ICON_STOP, "STOP", on_stop);
+        action_button(run, ACT_START, HMI_ICON_PLAY, "START", on_start);
+        action_button(run, ACT_STOP, HMI_ICON_STOP, "STOP", on_stop);
     } else {
         lv_obj_t *hint = hmi_card(col, 10, 14, 0);
         lv_obj_set_width(hint, LV_PCT(100));
@@ -561,16 +559,16 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 
     lv_obj_t *row = grow_row(col, 56, 2);
     if (mc->org_text) {
-        row_button(row, HMI_ICON_HOME, "ORG", true, on_org);
+        action_button(row, ACT_ORG, HMI_ICON_HOME, "ORG", on_org);
     }
-    row_button(row, HMI_ICON_RESET, "Reset", false, on_reset);
+    action_button(row, ACT_RESET, HMI_ICON_RESET, "RESET", on_reset);
 
     row = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_size(row, LV_PCT(100), KPI_H); /* level with the counter cards */
     if (mc->master_text) {
-        row_button(row, NO_ICON, "Master", false, on_master);
+        row_button(row, "Master", on_master);
     }
-    row_button(row, NO_ICON, "Counters 0", false, on_count_reset);
+    row_button(row, "Counters 0", on_count_reset);
 }
 static void deleted_cb(lv_event_t *e)
 {
@@ -588,7 +586,8 @@ void hmi_page_main_mc_create(lv_obj_t *page)
 {
     const hmi_machine_t *mc = hmi_machine();
     memset(&s_ui, 0, sizeof(s_ui));
-    s_ui.shown_state = s_ui.shown_result = s_ui.shown_run = -1;
+    s_ui.shown_state = s_ui.shown_result = -1;
+    memset(s_ui.shown_act, -1, sizeof(s_ui.shown_act));
     s_ui.root = hmi_box(page, LV_FLEX_FLOW_COLUMN, 12);
     lv_obj_set_size(s_ui.root, LV_PCT(100), LV_PCT(100));
     lv_obj_add_event_cb(s_ui.root, deleted_cb, LV_EVENT_DELETE, NULL);
