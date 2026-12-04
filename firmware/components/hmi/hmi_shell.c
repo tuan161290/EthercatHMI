@@ -429,8 +429,8 @@ static void nav_item_create(nav_item_t *it, lv_obj_t *rail, hmi_page_t page)
     it->indicator = hmi_box(it->obj, -1, 0);
     lv_obj_set_ignore_layout(it->indicator, true);
     lv_obj_set_hidden(it->indicator, true);
-    lv_obj_set_size(it->indicator, 4, 24);
-    lv_obj_set_pos(it->indicator, 0, (NAV_ITEM_H - 24) / 2);
+    lv_obj_set_size(it->indicator, 28, 4); /* under the label (user, 2026-12-04), not at the left side */
+    lv_obj_set_pos(it->indicator, (NAV_ITEM_W - 28) / 2, NAV_ITEM_H - 4 - 3);
     lv_obj_set_style_radius(it->indicator, 2, 0);
     lv_obj_set_style_bg_color(it->indicator, HMI_C(HMI_ACCENT), 0);
     lv_obj_set_style_bg_opa(it->indicator, LV_OPA_COVER, 0);
