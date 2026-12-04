@@ -44,7 +44,6 @@ typedef struct {
 
 typedef struct {
     lv_obj_t *obj;
-    lv_obj_t *indicator;
     lv_obj_t *icon;
     lv_obj_t *label;
 } nav_item_t;
@@ -426,15 +425,6 @@ static void nav_item_create(nav_item_t *it, lv_obj_t *rail, hmi_page_t page)
     lv_obj_set_flex_align(it->obj, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(it->obj, nav_clicked_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)page);
 
-    it->indicator = hmi_box(it->obj, -1, 0);
-    lv_obj_set_ignore_layout(it->indicator, true);
-    lv_obj_set_hidden(it->indicator, true);
-    lv_obj_set_size(it->indicator, 28, 4); /* under the label (user, 2026-12-04), not at the left side */
-    lv_obj_set_pos(it->indicator, (NAV_ITEM_W - 28) / 2, NAV_ITEM_H - 4 - 3);
-    lv_obj_set_style_radius(it->indicator, 2, 0);
-    lv_obj_set_style_bg_color(it->indicator, HMI_C(HMI_ACCENT), 0);
-    lv_obj_set_style_bg_opa(it->indicator, LV_OPA_COVER, 0);
-
     it->icon = hmi_icon(it->obj, s_pages[page].icon, 28, HMI_TEXT);
     it->label = hmi_label(it->obj, s_pages[page].name, NAV_LABEL_PX, HMI_REGULAR, HMI_TEXT_2);
 
@@ -460,10 +450,9 @@ static void nav_select(hmi_page_t page)
         nav_item_t *it = &s_nav[i];
         bool sel = i == (int)page;
         lv_obj_set_style_bg_opa(it->obj, sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_hidden(it->indicator, !sel);
         hmi_icon_set_color(it->icon, sel ? HMI_ACCENT : HMI_TEXT);
         lv_obj_set_style_text_font(it->label, hmi_font(NAV_LABEL_PX, sel ? HMI_SEMIBOLD : HMI_REGULAR), 0);
-        lv_obj_set_style_text_color(it->label, HMI_C(sel ? HMI_TEXT : HMI_TEXT_2), 0);
+        lv_obj_set_style_text_color(it->label, HMI_C(sel ? HMI_ACCENT : HMI_TEXT_2), 0);
     }
 }
 

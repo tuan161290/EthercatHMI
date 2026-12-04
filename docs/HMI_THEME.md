@@ -13,7 +13,7 @@ Mockup: https://claude.ai/artifact/GgcWLcopMKjc9ibk3oUBFo (riêng tư). Mỗi ar
 | Lớp nội dung | 948×552 | Nền trắng 50 %, viền mảnh trên và trái, bo góc trên-trái 8 px. Padding 14/20/16/24 px |
 | Hàng tiêu đề trang | cao 40 | Title 28 px, pill lọc / trang con cùng hàng. Trang con của Settings dùng breadcrumb "Settings › Time" |
 
-- Mục rail đang chọn: nền trắng 70 %, vạch accent 28×4 px nằm ngang dưới chữ (từ 2026-12-04, trước đó ở mép trái), icon màu accent, chữ đậm. Mục đầu thẳng hàng với mép trên của các thẻ (y = 122), Settings thẳng với mép dưới (từ 2026-12-04).
+- Mục rail đang chọn: nền trắng, icon và chữ màu accent, chữ đậm. Không có vạch (người dùng bỏ 2026-12-04). Mục đầu thẳng hàng với mép trên của các thẻ (y = 122), Settings thẳng với mép dưới (từ 2026-12-04).
 - Trang con của một mục (Teaching, các trang Settings) vẫn chọn mục cha trên rail.
 - Nhãn viết hoa đầu câu (sentence case), không viết hoa toàn bộ, không giãn chữ. Chỉ định danh giữ nguyên: `AX1`, `X0.0`, `START_PB`, mã alarm.
 
