@@ -237,10 +237,15 @@ static void status_cb(hmi_mc_status_t *o)
         }
     }
     const bool dh_bad = done && s.diff > cfg.tol;
-    snprintf(o->values_title, sizeof(o->values_title), "%s",
-             s.master_run || s.result == RIO_RESULT_MASTER ? "Master heights (mm)"
-             : m_show                                      ? "Heights, vs master (mm)"
-                                                           : "Heights (mm)");
+    if (s.master_run || s.result == RIO_RESULT_MASTER) {
+        snprintf(o->values_title, sizeof(o->values_title), "Master heights (mm)");
+    } else if (m_show && m_same) {
+        mm_text(m.dev[0], b, sizeof(b));
+        fit(o->values_title, sizeof(o->values_title), "Heights, vs master \xC2\xB1%s (mm)", b);
+    } else { /* points with different master tolerances: Settings > Measuring lists them */
+        snprintf(o->values_title, sizeof(o->values_title), m_show ? "Heights, vs master (mm)" : "Heights (mm)");
+    }
+    snprintf(o->values2_title, sizeof(o->values2_title), "\xCE\x94H (mm)");
     o->n_values = SEQ_POINTS + 2;
     for (int i = 0; i < SEQ_POINTS; i++) {
         hmi_mc_value_t *v = &o->values[i];
@@ -268,31 +273,18 @@ static void status_cb(hmi_mc_status_t *o)
         }
     }
     hmi_mc_value_t *d = &o->values[SEQ_POINTS];
-    snprintf(d->name, sizeof(d->name), "\xCE\x94H max \xE2\x88\x92 min");
+    snprintf(d->name, sizeof(d->name), "Max \xE2\x88\x92 min");
     if (done) {
         mm_text(s.diff, d->value, sizeof(d->value));
         d->tone = dh_bad ? HMI_MC_TONE_BAD : HMI_MC_TONE_GOOD;
     } else {
         d->tone = HMI_MC_TONE_DIM;
     }
-    /* Tolerance; with the master check, the master tolerance in small beside it ("per P" when the
-     * points have different ones: Settings > Measuring lists them) */
     hmi_mc_value_t *t = &o->values[SEQ_POINTS + 1];
+    snprintf(t->name, sizeof(t->name), "Tolerance");
     mm_text(cfg.tol, t->value, sizeof(t->value));
     t->unit[0] = '\0';
     t->tone = HMI_MC_TONE_NORMAL;
-    if (m_on) {
-        snprintf(t->name, sizeof(t->name), "Tol. \xC2\xB7 master");
-        if (m_same) {
-            mm_text(m.dev[0], b, sizeof(b));
-            fit(t->unit, sizeof(t->unit), "\xC2\xB1%s", b);
-        } else {
-            snprintf(t->unit, sizeof(t->unit), "per P");
-        }
-        t->tone = m.valid ? HMI_MC_TONE_NORMAL : HMI_MC_TONE_BAD; /* no master stored yet */
-    } else {
-        snprintf(t->name, sizeof(t->name), "Tolerance");
-    }
 
     live_gauge(&o->live, cfg.gauge_id);
 }

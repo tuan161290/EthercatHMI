@@ -21,7 +21,8 @@
 #define CYCLE_MS  50     /* the running cycle time only */
 #define KPI_H     100    /* the counter cards, and Counters 0 beside them */
 #define RIGHT_W   256
-#define RESULT_W  214
+#define RESULT_W  176
+#define VALUES2_W 140    /* the second values card */
 #define NONE      "\xE2\x80\x94" /* em dash */
 
 typedef struct {
@@ -30,7 +31,7 @@ typedef struct {
     lv_obj_t *disc, *ic_play, *ic_stop, *ic_error;
     lv_obj_t *state, *step, *note, *progress;
     lv_obj_t *res_box, *res_label, *res_detail;
-    lv_obj_t *val_title;
+    lv_obj_t *val_title, *val2_card, *val2_title;
     lv_obj_t *val_tile[HMI_MC_VALUES], *val_name[HMI_MC_VALUES], *val_value[HMI_MC_VALUES], *val_unit[HMI_MC_VALUES];
     lv_obj_t *kpi_value[4], *kpi_sub[4];
     lv_obj_t *run_btn[2], *run_icon[2], *run_label[2], *run_sub[2]; /* START, STOP */
@@ -294,6 +295,8 @@ static void refresh(void)
 
     show_result(&st);
     hmi_set_text(s_ui.val_title, st.values_title[0] ? st.values_title : "Values");
+    hmi_set_text(s_ui.val2_title, st.values2_title);
+    lv_obj_set_hidden(s_ui.val2_card, st.n_values <= HMI_MC_VALUES_1);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool used = i < st.n_values;
         lv_obj_set_hidden(s_ui.val_tile[i], !used);
@@ -375,6 +378,22 @@ static void state_card(lv_obj_t *col)
     lv_obj_set_style_bg_opa(s_ui.progress, LV_OPA_COVER, 0);
 }
 
+/* A card with a title over a grid for value tiles. */
+static lv_obj_t *values_card(lv_obj_t *row, const int32_t *cols, lv_obj_t **title, lv_obj_t **grid)
+{
+    static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    lv_obj_t *c = hmi_card(row, 12, 12, 8);
+    lv_obj_set_height(c, LV_PCT(100));
+    *title = hmi_label(c, "", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    *grid = hmi_box(c, -1, 0);
+    lv_obj_set_width(*grid, LV_PCT(100));
+    lv_obj_set_flex_grow(*grid, 1);
+    lv_obj_set_grid_dsc_array(*grid, cols, rows);
+    lv_obj_set_style_pad_column(*grid, 8, 0);
+    lv_obj_set_style_pad_row(*grid, 8, 0);
+    return c;
+}
+
 static void result_row(lv_obj_t *col)
 {
     lv_obj_t *row = hmi_box(col, LV_FLEX_FLOW_ROW, 10);
@@ -396,22 +415,19 @@ static void result_row(lv_obj_t *col)
     lv_obj_set_width(s_ui.res_detail, LV_PCT(100));
     lv_label_set_long_mode(s_ui.res_detail, LV_LABEL_LONG_MODE_WRAP);
 
-    /* Measured values: 3 x 2 tiles */
-    c = hmi_card(row, 12, 14, 8);
-    lv_obj_set_height(c, LV_PCT(100));
+    /* Measured values: 2 x 2 tiles, and what is derived from them in a card of its own (user, 2026-12-04) */
+    static const int32_t cols1[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static const int32_t cols2[] = {LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    lv_obj_t *grid1, *grid2;
+    c = values_card(row, cols1, &s_ui.val_title, &grid1);
     lv_obj_set_flex_grow(c, 1);
-    s_ui.val_title = hmi_label(c, "Values", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
-    static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    lv_obj_t *grid = hmi_box(c, -1, 0);
-    lv_obj_set_width(grid, LV_PCT(100));
-    lv_obj_set_flex_grow(grid, 1);
-    lv_obj_set_grid_dsc_array(grid, cols, rows);
-    lv_obj_set_style_pad_column(grid, 8, 0);
-    lv_obj_set_style_pad_row(grid, 8, 0);
+    s_ui.val2_card = values_card(row, cols2, &s_ui.val2_title, &grid2);
+    lv_obj_set_width(s_ui.val2_card, VALUES2_W);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
-        lv_obj_t *tile = hmi_box(grid, LV_FLEX_FLOW_COLUMN, 0);
-        lv_obj_set_grid_cell(tile, LV_GRID_ALIGN_STRETCH, i % 3, 1, LV_GRID_ALIGN_STRETCH, i / 3, 1);
+        const bool first = i < HMI_MC_VALUES_1;
+        const int c_i = first ? i % 2 : 0, r_i = first ? i / 2 : i - HMI_MC_VALUES_1;
+        lv_obj_t *tile = hmi_box(first ? grid1 : grid2, LV_FLEX_FLOW_COLUMN, 0);
+        lv_obj_set_grid_cell(tile, LV_GRID_ALIGN_STRETCH, c_i, 1, LV_GRID_ALIGN_STRETCH, r_i, 1);
         lv_obj_set_style_pad_hor(tile, 10, 0);
         lv_obj_set_style_pad_ver(tile, 6, 0);
         lv_obj_set_style_radius(tile, 6, 0);
