@@ -84,6 +84,12 @@ App đăng ký máy với HMI dùng chung qua `hmi_machine_register()` (`compone
 | Manual › Teaching | Nhóm chỉ có AX1, cố định 5 điểm: P01–P04 "CHECK 1–4" và P05 "WORK / LOAD" (vị trí làm việc, từ 2026-11-30). Không có Add/Delete. Teach, Go to và jog chỉ dùng được khi ở Manual |
 | IO monitor | 16 vào / 16 ra của PLC (đọc D0000, và D0002 cho đầu ra thật), có tên và địa chỉ P. Force mode chỉ bật được ở Manual khi máy đứng yên; tắt khi rời trang hoặc khi chuyển sang Auto |
 
+**Dòng báo lỗi tự mất khi hết lỗi** (từ 2026-12-04, `machine_alarm_auto_clear()`):
+- Nguyên nhân hết thì alarm rời danh sách, không cần bấm Reset hay Acknowledge. Vẫn xem lại được ở Alarms › History (mất khi tắt máy).
+- Driver giữ lỗi truyền thông (0x81xx / 0x82xx, ví dụ 0x821B sau khi board khởi động lại): khi máy đứng yên và EtherCAT đã ở OP, board tự xóa lỗi, thử lại mỗi 2 s. Servo vẫn tắt.
+- R07 (PLC không trả lời) tự hết khi PLC trả lời lại liên tục 1 s và EMG đã nhả. Máy chỉ về trạng thái chờ, không tự chạy.
+- Vẫn phải bấm Reset: R01 (EMG), R02–R05, R08, lỗi driver khác (quá dòng, quá tải…) và A2xx (trục bị dừng).
+
 **Auto / Manual** (mặc định là Auto khi bật máy):
 - Ở Auto màn hình chỉ có trang Main (từ 2026-12-04): rail ẩn Manual, IO monitor, Alarms và Settings. Đang ở trang khác mà chuyển sang Auto thì màn hình tự về Main; thay đổi chưa bấm Save ở trang đó bị bỏ. Nếu có hộp thoại đang mở thì về Main sau khi đóng hộp thoại. Lệnh console `page` và `bench` cũng không mở được trang khác khi ở Auto.
 - Ở Manual: hai nút start không chạy chu trình (báo "Manual mode"), còn màn hình được phép di chuyển trục và force đầu ra.

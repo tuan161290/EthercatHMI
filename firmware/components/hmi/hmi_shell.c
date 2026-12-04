@@ -272,7 +272,11 @@ static void live_timer_cb(lv_timer_t *t)
         hmi_set_text(s_live_name, st.live.name);
         hmi_set_text(s_live_value, st.live.value[0] ? st.live.value : "\xE2\x80\x94");
         hmi_set_text(s_live_unit, st.live.unit);
-        lv_obj_set_style_text_color(s_live_value, HMI_C(hmi_tone_color(st.live.tone)), 0);
+        static int shown_tone = -1; /* setting a style redraws, also with the same colour */
+        if (shown_tone != st.live.tone) {
+            shown_tone = st.live.tone;
+            lv_obj_set_style_text_color(s_live_value, HMI_C(hmi_tone_color(st.live.tone)), 0);
+        }
     }
 }
 

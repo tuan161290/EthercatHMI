@@ -8,6 +8,7 @@
  *   Acknowledged  condition present, acknowledged
  *   Cleared       condition gone, not acknowledged yet
  * Once it is both gone and acknowledged it moves to the history (RAM only: lost at reset).
+ * With machine_alarm_auto_clear() it moves there as soon as the condition is gone.
  *
  * Core 0 only; never from the cyclic EtherCAT task.
  */
@@ -71,6 +72,12 @@ esp_err_t machine_alarm_init(void);
  * refreshes its texts (the cause may carry a changing error code).
  */
 void machine_alarm_update(const machine_alarm_spec_t *spec, bool active);
+
+/**
+ * With `on`, an alarm leaves the list for the history as soon as its condition is gone, without an
+ * acknowledgement. Off by default. For a machine whose operator screen has no Alarms page in Auto.
+ */
+void machine_alarm_auto_clear(bool on);
 
 void machine_alarm_ack(uint32_t id);
 void machine_alarm_ack_all(void);

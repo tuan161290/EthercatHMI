@@ -23,6 +23,7 @@ static int s_hist_head;             /* next write */
 static int s_hist_n;
 static uint32_t s_next_id = 1;
 static atomic_uint s_gen;
+static bool s_auto_clear;           /* under s_lock */
 
 static int64_t now_stamp(void)
 {
@@ -119,11 +120,27 @@ void machine_alarm_update(const machine_alarm_spec_t *spec, bool active)
         }
     } else if (i >= 0 && s_list[i].active) {
         s_list[i].active = false;
-        ESP_LOGI(TAG, "%s cleared%s", s_list[i].code, s_list[i].acked ? "" : " (not acknowledged yet)");
-        if (s_list[i].acked) {
+        ESP_LOGI(TAG, "%s cleared%s", s_list[i].code, s_list[i].acked || s_auto_clear ? "" : " (not acknowledged yet)");
+        if (s_list[i].acked || s_auto_clear) {
             retire(i);
         }
         changed();
+    }
+    xSemaphoreGive(s_lock);
+}
+
+void machine_alarm_auto_clear(bool on)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_auto_clear = on;
+    for (int i = s_n - 1; on && i >= 0; i--) {
+        if (!s_list[i].active) {
+            retire(i);
+            changed();
+        }
     }
     xSemaphoreGive(s_lock);
 }

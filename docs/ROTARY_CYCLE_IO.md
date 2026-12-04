@@ -135,7 +135,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - Trục dừng (quick stop với R01 và R07), kết quả ERROR.
 - Đèn BUSY nhấp nháy 1 Hz cho đến khi Reset.
 - Còi kêu ngắt quãng trong T05 (mặc định 5 s) rồi im.
-- Xóa bằng nút Reset trên trang Main hoặc `seq reset`. Với R01, phải nhả EMG trước.
+- Xóa bằng nút Reset trên trang Main hoặc `seq reset`. Với R01, phải nhả EMG trước. Riêng R07 tự hết khi PLC trả lời lại liên tục 1 s và EMG đã nhả (từ 2026-12-04).
 
 | Mã | Nội dung |
 |---|---|

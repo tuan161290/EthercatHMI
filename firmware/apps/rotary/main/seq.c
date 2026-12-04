@@ -46,6 +46,8 @@ static const char *TAG = "seq";
 #define CNT_SAVE_EVERY  10      /* cycles between two saves of the counters */
 #define DEFAULT_UPR     10000u  /* units per revolution when the drive reports none (as hmi_axis.c) */
 #define ENABLE_TIMEOUT_MS 3000
+#define RECOVER_MS      1000
+#define FAULT_RETRY_MS  2000
 #define MOVE_MIN_MS     60      /* before a move can count as done (the status may still be the old one) */
 
 enum { T_TWOHAND, T_SETTLE, T_MOVE, T_BUZZER, T_ALARM_BUZZ, T_PLC_HB, T_HOME, T_READ };
@@ -130,6 +132,8 @@ static int64_t s_read_sum;
 static const char *s_alarm_code;
 static char s_alarm_title[48], s_alarm_cause[96];
 static bool s_estop_alarm;
+static int64_t s_plc_back;      /* ST_ALARM: since when the PLC answers again, 0 = it does not */
+static int64_t s_fault_reset_t; /* last automatic reset of a communication fault of the drive */
 
 /* PLC heartbeat */
 static uint16_t s_plc_hb;
@@ -342,6 +346,7 @@ static void set_result(uint8_t r)
 static void fail(const char *code, const char *title, const char *cause, bool quick)
 {
     raise_alarm(code, title, cause);
+    s_plc_back = 0;
     axis_simple(quick ? ECAT_AXIS_QUICK_STOP : ECAT_AXIS_STOP);
     if (!s_org) {
         set_result(RIO_RESULT_ERROR); /* a master cycle stores nothing */
@@ -1282,6 +1287,17 @@ static void step(uint16_t in, bool plc_ok)
         /* No Reset button on the machine: Reset on the HMI's Main page (or console "seq reset"). */
         bool req = s_req_reset;
         s_req_reset = false;
+        /* R07 ends by itself once the PLC has answered for RECOVER_MS with the E-stop released (user,
+         * 2026-12-04). It only goes back to idle: a start still needs both buttons. The E-stop (R01)
+         * keeps its deliberate reset, and of R02-R05, R08 nobody can tell that the cause is gone. */
+        if (!plc_ok || !(in & RIO_IN_ESTOP_OK)) {
+            s_plc_back = 0;
+        } else if (s_plc_back == 0) {
+            s_plc_back = now_us();
+        } else if (s_alarm_code && strcmp(s_alarm_code, "R07") == 0 &&
+                   now_us() - s_plc_back > (int64_t)RECOVER_MS * 1000) {
+            req = true;
+        }
         if (req) {
             if (s_estop_alarm && !(in & RIO_IN_ESTOP_OK)) {
                 ESP_LOGW(TAG, "reset refused: E-stop still pressed");
@@ -1330,6 +1346,26 @@ static uint16_t outputs(bool ready)
     return o;
 }
 
+/*
+ * The drive latches a communication fault (0x81xx / 0x82xx, e.g. 0x821B after this board restarted)
+ * although the bus runs again: reset it while idle, so its alarm goes away by itself (user,
+ * 2026-12-04). The servo stays off. Any other drive fault waits for Reset.
+ */
+static void reset_comm_fault(void)
+{
+    const ecat_axis_status_t *a = axis();
+    if (s_step != ST_IDLE || a == NULL || !s_axes.in_op || !s_axes.bus_ok || !a->available || a->busy ||
+        a->job != ECAT_JOB_IDLE || a->cia_state != ECAT_CIA_FAULT) {
+        return;
+    }
+    const uint16_t group = a->error_code & 0xFF00;
+    if ((group == 0x8100 || group == 0x8200) && now_us() - s_fault_reset_t > (int64_t)FAULT_RETRY_MS * 1000) {
+        s_fault_reset_t = now_us();
+        ESP_LOGI(TAG, "drive fault 0x%04X (communication) reset", a->error_code);
+        axis_simple(ECAT_AXIS_RESET);
+    }
+}
+
 static void seq_task(void *arg)
 {
     (void)arg;
@@ -1357,6 +1393,7 @@ static void seq_task(void *arg)
         if (s_m35 && (s_step == ST_IDLE || s_step == ST_ALARM) && ax && ax->available && !ax->busy) {
             restore_method(); /* a preset cut short by a stop or an alarm */
         }
+        reset_comm_fault();
         const bool plc_ok = plc_alive(&c);
         const uint16_t in = inputs(&c);
         step(in, plc_ok);
@@ -1903,6 +1940,7 @@ void seq_start(void)
     s_lock = xSemaphoreCreateMutex();
     configASSERT(s_lock);
     machine_timers_define(s_timer_defs);
+    machine_alarm_auto_clear(true); /* the red line on Main goes away with its cause */
 
     cfg_defaults(&s_cfg);
     seq_cfg_t c;
