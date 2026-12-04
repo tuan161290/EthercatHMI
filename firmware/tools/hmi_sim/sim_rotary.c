@@ -31,11 +31,14 @@ static const hmi_io_ch_t s_out[16] = {
     {"P002F", "Spare"},
 };
 
+static bool s_auto = true;
+
 static void status_cb(hmi_mc_status_t *o)
 {
-    o->state = HMI_MC_READY;
-    o->auto_mode = true;
-    snprintf(o->step, sizeof(o->step), "Press START or both start buttons");
+    o->state = s_auto ? HMI_MC_READY : HMI_MC_NOT_READY;
+    o->auto_mode = s_auto;
+    snprintf(o->step, sizeof(o->step),
+             s_auto ? "Press START or both start buttons" : "Manual mode \xC2\xB7 start disabled");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
     snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm vs master (\xC2\xB1" "0.05)");
@@ -66,7 +69,10 @@ static void status_cb(hmi_mc_status_t *o)
 
 static bool command_cb(hmi_mc_cmd_t cmd, char *why, size_t len)
 {
-    (void)cmd;
+    if (cmd == HMI_MC_CMD_AUTO || cmd == HMI_MC_CMD_MANUAL) {
+        s_auto = cmd == HMI_MC_CMD_AUTO;
+        return true;
+    }
     snprintf(why, len, "Simulator");
     return false;
 }

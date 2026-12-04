@@ -265,6 +265,8 @@ bool hmi_machine_status(hmi_mc_status_t *out);
 bool hmi_machine_command(hmi_mc_cmd_t cmd, char *why, size_t len);
 /** May the HMI move an axis now? Without a machine always; else only in Manual with no cycle running. */
 bool hmi_machine_motion_ok(char *why, size_t len);
+/** Text colour of an hmi_mc_tone_t */
+uint32_t hmi_tone_color(uint8_t tone);
 /** Main page of a registered machine (hmi_page_main_mc.c). */
 void hmi_page_main_mc_create(lv_obj_t *page);
 /** IO monitor of a machine with its own IO list (hmi_page_io_mc.c). */

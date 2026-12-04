@@ -3,6 +3,11 @@
  *   title bar 1024x56: app tile, machine name, status chips (mode, state, EtherCAT, CPU), time over
  *   date, user; navigation rail 96 px: Main, Manual, IO monitor, Alarms, and Settings at the
  *   bottom; page area 928x544, all on one solid grey background. Sizes for touch (2026-10-11).
+ *
+ * With a registered machine (hmi_machine.h; user, 2026-12-04) the title bar shows on every page the
+ * Auto / Manual switch and the machine's live reading instead of the machine name and the mode and
+ * state chips. In Auto the HMI stays on Main: the rail hides every other page and hmi_shell_show()
+ * refuses them.
  */
 
 #include <stdio.h>
@@ -17,6 +22,10 @@
 #define NAV_ITEM_W    84
 #define NAV_ITEM_H    76
 #define NAV_LABEL_PX  HMI_FS_SMALL
+#define MODE_SEG_W    96
+#define MODE_SEG_H    46
+#define LIVE_W        178   /* fixed, so the bar does not move with the number */
+#define LIVE_MS       50
 /* CPU chip dot: amber from this load of the busier core, red from the next (%) */
 #define CPU_CAUTION_PCT  70
 #define CPU_CRITICAL_PCT 90
@@ -59,6 +68,9 @@ static hmi_page_t s_page = HMI_PAGE_COUNT;
 static chip_t s_mode_chip, s_state_chip, s_bus_chip, s_cpu_chip;
 static lv_obj_t *s_time, *s_date;
 static bool s_auto, s_running;
+static lv_obj_t *s_name, *s_user_name;             /* hidden with a machine: no room */
+static lv_obj_t *s_mode_track, *s_seg[2];          /* Auto, Manual */
+static lv_obj_t *s_live, *s_live_name, *s_live_value, *s_live_unit;
 
 /* ---- Chips ---- */
 
@@ -105,8 +117,48 @@ static void chip_create(chip_t *c, lv_obj_t *parent, bool with_icon)
     chip_style(c, CHIP_NEUTRAL);
 }
 
+static void segment_style(lv_obj_t *seg, bool selected, uint32_t bg, uint32_t fg)
+{
+    lv_obj_t *label = lv_obj_get_child(seg, 0);
+    lv_obj_set_style_bg_color(seg, HMI_C(bg), 0);
+    lv_obj_set_style_bg_opa(seg, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(seg, selected ? HMI_STROKE_OPA : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_font(label, hmi_font(HMI_FS_BODY, selected ? HMI_SEMIBOLD : HMI_REGULAR), 0);
+    lv_obj_set_style_text_color(label, HMI_C(selected ? fg : HMI_TEXT_2), 0);
+}
+
+/* A machine in Auto: the operator stays on Main. */
+static bool page_locked(void)
+{
+    return hmi_machine() != NULL && s_auto;
+}
+
+static void update_lock(void)
+{
+    const bool lock = page_locked();
+    for (int i = 0; i < HMI_PAGE_COUNT; i++) {
+        if (i != HMI_PAGE_MAIN && s_nav[i].obj) {
+            hmi_show(s_nav[i].obj, !lock);
+        }
+    }
+    /* A dialog (top layer) may belong to the open page: leave the page once it is closed. */
+    if (lock && s_page_area && s_page != HMI_PAGE_MAIN && lv_obj_get_child_count(lv_layer_top()) == 0) {
+        hmi_shell_show(HMI_PAGE_MAIN);
+    }
+}
+
 static void update_machine_chips(void)
 {
+    const bool mc = hmi_machine() != NULL;
+    hmi_show(s_name, !mc);
+    hmi_show(s_user_name, !mc);
+    hmi_show(s_mode_chip.obj, !mc);
+    hmi_show(s_state_chip.obj, !mc);
+    hmi_show(s_mode_track, mc);
+    segment_style(s_seg[0], s_auto, HMI_WHITE, HMI_ACCENT);
+    segment_style(s_seg[1], !s_auto, HMI_CAUTION_BG, HMI_CAUTION);
+    update_lock();
+
     lv_label_set_text(s_mode_chip.label, s_auto ? "Auto" : "Manual");
     chip_style(&s_mode_chip, s_auto ? CHIP_NEUTRAL : CHIP_CAUTION);
     hmi_icon_set_color(s_mode_chip.icon, s_auto ? HMI_TEXT : HMI_CAUTION);
@@ -209,6 +261,35 @@ static void update_badge(void)
     hmi_show(s_badge, true);
 }
 
+/* The machine's live reading (the gauge now), on every page. */
+static void live_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    hmi_mc_status_t st;
+    const bool show = hmi_machine_status(&st) && st.live.name[0];
+    hmi_show(s_live, show);
+    if (show) {
+        hmi_set_text(s_live_name, st.live.name);
+        hmi_set_text(s_live_value, st.live.value[0] ? st.live.value : "\xE2\x80\x94");
+        hmi_set_text(s_live_unit, st.live.unit);
+        lv_obj_set_style_text_color(s_live_value, HMI_C(hmi_tone_color(st.live.tone)), 0);
+    }
+}
+
+static void mode_cb(lv_event_t *e)
+{
+    const bool to_auto = (bool)(uintptr_t)lv_event_get_user_data(e);
+    char why[96];
+    if (!hmi_machine_command(to_auto ? HMI_MC_CMD_AUTO : HMI_MC_CMD_MANUAL, why, sizeof(why))) {
+        hmi_confirm("Not possible now", why[0] ? why : "The machine refused the command.", "OK", false, NULL, NULL);
+        return;
+    }
+    hmi_mc_status_t st;
+    if (hmi_machine_status(&st)) { /* at once if the machine already reports it, else with the timer */
+        hmi_shell_set_machine(st.auto_mode, st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING);
+    }
+}
+
 static void shell_timer_cb(lv_timer_t *t)
 {
     hmi_mc_status_t st;
@@ -217,6 +298,7 @@ static void shell_timer_cb(lv_timer_t *t)
         if (st.auto_mode != s_auto || running != s_running) {
             hmi_shell_set_machine(st.auto_mode, running);
         }
+        update_lock(); /* a dialog that held the page back may be closed now */
     }
     update_clock();
     update_bus_chip();
@@ -225,6 +307,53 @@ static void shell_timer_cb(lv_timer_t *t)
 }
 
 /* ---- Title bar ---- */
+
+/* Auto | Manual, only with a machine */
+static void mode_switch_create(lv_obj_t *bar)
+{
+    s_mode_track = hmi_box(bar, LV_FLEX_FLOW_ROW, 2);
+    lv_obj_set_style_pad_all(s_mode_track, 2, 0);
+    lv_obj_set_style_radius(s_mode_track, 6, 0);
+    lv_obj_set_style_bg_color(s_mode_track, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_mode_track, HMI_TINT_OPA, 0);
+    lv_obj_set_style_border_width(s_mode_track, 1, 0);
+    lv_obj_set_style_border_color(s_mode_track, lv_color_black(), 0);
+    lv_obj_set_style_border_opa(s_mode_track, HMI_STROKE_OPA, 0);
+    static const char *const names[2] = {"Auto", "Manual"};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *s = hmi_box(s_mode_track, LV_FLEX_FLOW_ROW, 0);
+        lv_obj_set_clickable(s, true);
+        lv_obj_set_size(s, MODE_SEG_W, MODE_SEG_H);
+        lv_obj_set_style_radius(s, 4, 0);
+        lv_obj_set_style_border_width(s, 1, 0);
+        lv_obj_set_style_border_color(s, lv_color_black(), 0);
+        lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_event_cb(s, mode_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)(i == 0));
+        hmi_label(s, names[i], HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2);
+        s_seg[i] = s;
+    }
+    hmi_show(s_mode_track, false);
+}
+
+/* The machine's live reading: caption over value and unit, only while the machine gives one */
+static void live_create(lv_obj_t *bar)
+{
+    s_live = hmi_box(bar, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_size(s_live, LIVE_W, HMI_TITLE_H - 4);
+    lv_obj_set_style_pad_hor(s_live, 12, 0);
+    lv_obj_set_style_radius(s_live, 6, 0);
+    lv_obj_set_style_bg_color(s_live, HMI_C(HMI_WHITE), 0);
+    lv_obj_set_style_bg_opa(s_live, LV_OPA_COVER, 0);
+    lv_obj_set_flex_align(s_live, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    s_live_name = hmi_label(s_live, "", HMI_FS_TINY, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_t *row = hmi_box(s_live, LV_FLEX_FLOW_ROW, 4);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    s_live_value = hmi_label(row, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+    s_live_unit = hmi_label(row, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_style_pad_bottom(s_live_unit, 3, 0);
+    hmi_show(s_live, false);
+}
 
 static void title_bar_create(lv_obj_t *scr)
 {
@@ -241,7 +370,9 @@ static void title_bar_create(lv_obj_t *scr)
     lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
     lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     hmi_icon(tile, HMI_ICON_APP, 18, HMI_WHITE);
-    hmi_label(bar, CONFIG_HMI_MACHINE_NAME, HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    s_name = hmi_label(bar, CONFIG_HMI_MACHINE_NAME, HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    mode_switch_create(bar);
+    live_create(bar);
 
     lv_obj_t *chips = hmi_box(bar, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_flex_grow(chips, 1);
@@ -270,7 +401,7 @@ static void title_bar_create(lv_obj_t *scr)
     lv_obj_set_style_border_opa(avatar, 20, 0);
     lv_obj_set_flex_align(avatar, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     hmi_label(avatar, "EN", HMI_FS_SMALL, HMI_SEMIBOLD, HMI_TEXT);
-    hmi_label(user, "Engineer", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT);
+    s_user_name = hmi_label(user, "Engineer", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT);
 }
 
 /* ---- Navigation rail ---- */
@@ -392,7 +523,7 @@ void hmi_shell_reload(void)
         s_running = st.state == HMI_MC_RUNNING || st.state == HMI_MC_STOPPING;
         update_machine_chips();
     }
-    const hmi_page_t page = s_page;
+    const hmi_page_t page = page_locked() ? HMI_PAGE_MAIN : s_page;
     s_page = HMI_PAGE_COUNT; /* so hmi_shell_show() builds it again */
     hmi_shell_show(page);
 }
@@ -402,6 +533,9 @@ void hmi_shell_show(hmi_page_t page)
     /* Selecting Settings again leaves its sub-page for the list, as in NavigationView. */
     if (page >= HMI_PAGE_COUNT || (page == s_page && page != HMI_PAGE_SETTINGS)) {
         return;
+    }
+    if (page != HMI_PAGE_MAIN && page_locked()) {
+        return; /* Auto: Main only */
     }
     s_page = page;
     nav_select(page);
@@ -463,6 +597,10 @@ bool hmi_open_page(const char *name)
     if (i == sizeof(s_page_names) / sizeof(s_page_names[0]) || s_page_area == NULL || !lvgl_port_lock(1000)) {
         return false;
     }
+    if (s_page_names[i].page != HMI_PAGE_MAIN && page_locked()) {
+        lvgl_port_unlock();
+        return false;
+    }
     if (s_page_names[i].page == HMI_PAGE_MANUAL) {
         hmi_manual_open((hmi_manual_view_t)s_page_names[i].sub);
     } else if (s_page_names[i].page == HMI_PAGE_SETTINGS && s_page_names[i].sub >= 0) {
@@ -506,5 +644,6 @@ void hmi_shell_create(void)
     update_cpu_chip();
     update_badge();
     lv_timer_create(shell_timer_cb, 500, NULL);
+    lv_timer_create(live_timer_cb, LIVE_MS, NULL);
     hmi_shell_show(HMI_PAGE_MAIN);
 }

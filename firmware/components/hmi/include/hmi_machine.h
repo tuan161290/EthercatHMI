@@ -1,6 +1,8 @@
 /*
  * What a machine app tells the HMI about its machine, so the shared pages show that machine:
- *   - Main: cycle state, step, progress, last result with its measured values, counters, mode,
+ *   - Title bar (every page): the Auto / Manual switch and the live reading. In Auto the HMI stays on
+ *     Main and hides the other pages;
+ *   - Main: cycle state, step, progress, last result with its measured values, counters,
  *     Stop / Reset (and Start only if the machine allows a start from the screen);
  *   - Manual: motion only in Manual mode while no cycle runs; pills the machine has no use for hidden;
  *   - Teaching: a fixed list of named points of one axis;
@@ -70,7 +72,7 @@ typedef struct {
     hmi_mc_value_t values[HMI_MC_VALUES];
     uint32_t total, ok, ng;
     bool force;             /*!< Outputs forced from the IO monitor */
-    hmi_mc_value_t live;    /*!< A live reading shown in the state card (e.g. the gauge now); name "" = none */
+    hmi_mc_value_t live;    /*!< A live reading shown in the title bar (e.g. the gauge now); name "" = none */
 } hmi_mc_status_t;
 
 typedef enum {

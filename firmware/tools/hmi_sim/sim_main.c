@@ -108,6 +108,15 @@ static bool scene(const char *name)
     return false;
 }
 
+/* A machine in Auto stays on Main: every other page is drawn in Manual. */
+static void set_mode(bool to_auto)
+{
+    if (hmi_machine()) {
+        (void)hmi_machine_command(to_auto ? HMI_MC_CMD_AUTO : HMI_MC_CMD_MANUAL, NULL, 0);
+        pump(700); /* the shell takes the mode over with its timer */
+    }
+}
+
 static void text_cb(const char *text, void *user)
 {
     (void)text;
@@ -194,7 +203,20 @@ int main(int argc, char **argv)
             pump(100);
             continue;
         }
-        if (!hmi_open_page(name)) {
+        if (strcmp(name, "lock") == 0) { /* Settings > Time open, then Auto: must end on Main */
+            set_mode(false);
+            (void)hmi_open_page("time");
+            pump(500);
+            set_mode(true);
+            if (hmi_open_page("time")) {
+                fprintf(stderr, "FAIL: a page opened in Auto\n");
+            }
+            pump(500);
+            shot(dir, name);
+            continue;
+        }
+        set_mode(strcmp(name, "main") == 0);
+        if (!hmi_open_page(strcmp(name, "main_manual") == 0 ? "main" : name)) {
             fprintf(stderr, "unknown page: %s\n", name);
             continue;
         }

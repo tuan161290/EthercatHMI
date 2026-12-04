@@ -14,6 +14,17 @@ const hmi_machine_t *hmi_machine(void)
     return s_mc;
 }
 
+uint32_t hmi_tone_color(uint8_t tone)
+{
+    switch (tone) {
+    case HMI_MC_TONE_GOOD: return HMI_SUCCESS;
+    case HMI_MC_TONE_BAD: return HMI_CRITICAL;
+    case HMI_MC_TONE_ACCENT: return HMI_ACCENT;
+    case HMI_MC_TONE_DIM: return HMI_TEXT_OFF;
+    default: return HMI_TEXT;
+    }
+}
+
 bool hmi_machine_status(hmi_mc_status_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -49,7 +60,7 @@ bool hmi_machine_motion_ok(char *why, size_t len)
         return false;
     }
     if (st.auto_mode) {
-        snprintf(why, len, "The machine is in Auto. Switch to Manual on the Main page first.");
+        snprintf(why, len, "The machine is in Auto. Switch to Manual in the title bar first.");
         return false;
     }
     return true;
