@@ -233,7 +233,7 @@ static void show_note(const hmi_mc_status_t *st)
             snprintf(t, sizeof(t), "%s \xC2\xB7 %s", a.code, a.title);
         }
         hmi_set_text(s_ui.note, t);
-        lv_obj_set_style_text_color(s_ui.note, HMI_C(HMI_CRITICAL), 0);
+        hmi_set_text_color(s_ui.note, HMI_CRITICAL);
         if (st->state == HMI_MC_NOT_READY && st->note[0]) {
             snprintf(t, sizeof(t), "%s: %s", st->step, st->note);
             hmi_set_text(s_ui.step, t);
@@ -244,7 +244,7 @@ static void show_note(const hmi_mc_status_t *st)
     }
     hmi_set_text(s_ui.step, st->step[0] ? st->step : " ");
     hmi_set_text(s_ui.note, st->note[0] ? st->note : " ");
-    lv_obj_set_style_text_color(s_ui.note, HMI_C(st->state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION), 0);
+    hmi_set_text_color(s_ui.note, st->state == HMI_MC_ALARM ? HMI_CRITICAL : HMI_CAUTION);
 }
 
 /* START, STOP, ORG and RESET show the state: the ones that apply are filled, the others outlined in

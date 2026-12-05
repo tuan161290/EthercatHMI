@@ -19,10 +19,42 @@ static uint16_t s_fb[W * H];
 void sim_fake_init(void); /* sim_machine.c */
 void sim_rotary_register(void); /* sim_rotary.c: only with FW_APP=rotary */
 
+/* "idle:<page>": how much LVGL redraws while nothing changes (a CPU measure of the page) */
+static struct {
+    bool on;
+    int frames, n_areas;
+    int64_t px;
+    lv_area_t area[24];
+    int count[24];
+} s_idle;
+int sim_status_calls; /* sim_rotary.c: machine status built for the HMI */
+
+static void invalidate_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_param(e);
+    if (!s_idle.on || a == NULL) {
+        return;
+    }
+    s_idle.px += (int64_t)lv_area_get_width(a) * lv_area_get_height(a);
+    for (int i = 0; i < s_idle.n_areas; i++) {
+        if (lv_area_is_equal(&s_idle.area[i], a)) {
+            s_idle.count[i]++;
+            return;
+        }
+    }
+    if (s_idle.n_areas < 24) {
+        s_idle.area[s_idle.n_areas] = *a;
+        s_idle.count[s_idle.n_areas++] = 1;
+    }
+}
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     (void)a;
     (void)px;
+    if (s_idle.on && lv_display_flush_is_last(d)) {
+        s_idle.frames++;
+    }
     lv_display_flush_ready(d);
 }
 
@@ -193,6 +225,7 @@ int main(int argc, char **argv)
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d, s_fb, NULL, sizeof(s_fb), LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(d, flush_cb);
+    lv_display_add_event_cb(d, invalidate_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
     const hmi_config_t cfg = {.panel = BOARD_LCD_PANEL_NEW, .brightness = 80};
     hmi_display_init(d, &cfg);
@@ -225,6 +258,29 @@ int main(int argc, char **argv)
             }
             pump(500);
             shot(dir, name);
+            continue;
+        }
+        if (strncmp(name, "idle:", 5) == 0) {
+            const char *pg = name + 5;
+            set_mode(strcmp(pg, "main") == 0);
+            if (!hmi_open_page(pg)) {
+                fprintf(stderr, "unknown page: %s\n", pg);
+                continue;
+            }
+            pump(1500);
+            memset(&s_idle, 0, sizeof(s_idle));
+            const int calls0 = sim_status_calls;
+            const clock_t c0 = clock();
+            s_idle.on = true;
+            pump(5000);
+            s_idle.on = false;
+            const double cpu_ms = (clock() - c0) * 1000.0 / CLOCKS_PER_SEC;
+            printf("IDLE %-10s frames/s %5.1f  px/s %8lld  status/s %5.1f  pc-ms %6.0f\n", pg, s_idle.frames / 5.0,
+                   (long long)(s_idle.px / 5), (sim_status_calls - calls0) / 5.0, cpu_ms);
+            for (int k = 0; k < s_idle.n_areas; k++) {
+                const lv_area_t *a = &s_idle.area[k];
+                printf("      %3d x  (%d,%d)-(%d,%d)\n", s_idle.count[k], (int)a->x1, (int)a->y1, (int)a->x2, (int)a->y2);
+            }
             continue;
         }
         set_mode(strcmp(name, "main") == 0 || strcmp(name, "alarms_auto") == 0);

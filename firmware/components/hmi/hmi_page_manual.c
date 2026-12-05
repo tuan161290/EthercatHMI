@@ -337,7 +337,7 @@ static void axis_pick_cb(int index, void *user)
 static void axis_combo_cb(lv_event_t *e)
 {
     (void)e;
-    static char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
+    static EXT_RAM_BSS_ATTR char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
     opts[0] = '\0';
     for (uint8_t i = 0; i < s_m.n_axes; i++) {
         if (i) {
@@ -427,7 +427,7 @@ static void update(void)
         strlcpy(t, a->enabled ? "Ready" : "Servo off", sizeof(t));
     }
     set_text(s_m.message, t);
-    lv_obj_set_style_text_color(s_m.message, HMI_C(a->error != ECAT_AXERR_NONE ? HMI_CRITICAL : HMI_TEXT_2), 0);
+    hmi_set_text_color(s_m.message, a->error != ECAT_AXERR_NONE ? HMI_CRITICAL : HMI_TEXT_2);
 
     set_text(s_m.servo_label, a->enabled ? "Servo off" : "Servo on");
     set_text(s_m.go_label, a->busy ? "Stop" : "Go");
@@ -437,8 +437,8 @@ static void update(void)
     snprintf(t, sizeof(t), "%s \xE2\x88\x92", a->name); /* minus sign */
     set_text(s_m.minus_label, t);
     const lv_opa_t opa = a->enabled ? LV_OPA_COVER : LV_OPA_40;
-    lv_obj_set_style_opa(s_m.plus_btn, opa, 0);
-    lv_obj_set_style_opa(s_m.minus_btn, opa, 0);
+    hmi_set_opa(s_m.plus_btn, opa);
+    hmi_set_opa(s_m.minus_btn, opa);
     /* The speed values live in Settings > Servo; the segments only name them (values did not fit). */
     const int n = snprintf(t, sizeof(t), "%s %.*f %s\n", s_speed_labels[s_speed], sc.speed_decimals,
                            hmi_rpm_to_speed(&sc, speed_rpm(a->name, s_speed)), sc.speed);

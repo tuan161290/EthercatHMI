@@ -174,8 +174,24 @@ static void button_edge_cb(lv_event_t *e)
     }
 }
 
+/* The opacity a draw callback was added with, 0 = not added. */
+static lv_opa_t draw_cb_opa(lv_obj_t *obj, lv_event_cb_t cb)
+{
+    const uint32_t n = lv_obj_get_event_count(obj);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_event_dsc_t *d = lv_obj_get_event_dsc(obj, i);
+        if (lv_event_dsc_get_cb(d) == cb) {
+            return (lv_opa_t)(uintptr_t)lv_event_dsc_get_user_data(d);
+        }
+    }
+    return 0;
+}
+
 void hmi_button_edge(lv_obj_t *obj, lv_opa_t opa)
 {
+    if (draw_cb_opa(obj, button_edge_cb) == (opa > LV_OPA_MIN ? opa : 0)) {
+        return; /* as it is: no redraw */
+    }
     lv_obj_remove_event_cb(obj, button_edge_cb);
     if (opa > LV_OPA_MIN) {
         lv_obj_add_event_cb(obj, button_edge_cb, LV_EVENT_DRAW_MAIN_END, (void *)(uintptr_t)opa);
@@ -185,6 +201,9 @@ void hmi_button_edge(lv_obj_t *obj, lv_opa_t opa)
 
 void hmi_elevation(lv_obj_t *obj, lv_opa_t opa)
 {
+    if (draw_cb_opa(obj, elevation_cb) == (opa > LV_OPA_MIN ? opa : 0)) {
+        return;
+    }
     lv_obj_remove_event_cb(obj, elevation_cb);
     if (opa > LV_OPA_MIN) {
         lv_obj_add_event_cb(obj, elevation_cb, LV_EVENT_DRAW_MAIN_END, (void *)(uintptr_t)opa);
@@ -196,13 +215,14 @@ void hmi_field_style(lv_obj_t *box, lv_obj_t *value, hmi_field_t state)
 {
     const bool ch = state == HMI_FIELD_CHANGED;
     const bool edit = state != HMI_FIELD_READONLY;
-    lv_obj_set_style_radius(box, 4, 0);
-    lv_obj_set_style_border_width(box, 1, 0);
-    lv_obj_set_style_bg_color(box, HMI_C(ch ? HMI_CAUTION_BG : HMI_CONTROL), 0);
-    lv_obj_set_style_bg_opa(box, edit ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(box, ch ? HMI_C(HMI_CAUTION) : lv_color_black(), 0);
-    lv_obj_set_style_border_opa(box, ch ? LV_OPA_40 : edit ? 20 : HMI_STROKE_OPA, 0);
-    lv_obj_set_style_text_color(value, HMI_C(ch ? HMI_CAUTION : edit ? HMI_TEXT : HMI_TEXT_2), 0);
+    /* Pages call this from their poll: every setter below changes only what differs. */
+    hmi_style_num(box, LV_STYLE_RADIUS, 4, 0);
+    hmi_style_num(box, LV_STYLE_BORDER_WIDTH, 1, 0);
+    hmi_set_bg_color(box, ch ? HMI_CAUTION_BG : HMI_CONTROL);
+    hmi_style_num(box, LV_STYLE_BG_OPA, edit ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    hmi_style_color(box, LV_STYLE_BORDER_COLOR, ch ? HMI_CAUTION : 0x000000, 0);
+    hmi_style_num(box, LV_STYLE_BORDER_OPA, ch ? LV_OPA_40 : edit ? 20 : HMI_STROKE_OPA, 0);
+    hmi_set_text_color(value, ch ? HMI_CAUTION : edit ? HMI_TEXT : HMI_TEXT_2);
     hmi_button_edge(box, 0); /* a box made by hmi_control() is a field from here on */
     hmi_elevation(box, edit ? HMI_FIELD_OPA : 0);
 }

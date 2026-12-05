@@ -95,10 +95,11 @@ static bool s_blocked[EC_MAXSLAVE];
 static volatile uint16_t s_n_blocked;
 
 /* Topology state. Written only by the ecat task while the bus is not in OP. */
-static ecat_topology_t s_saved;
+/* Topology: scan, compare and Settings > EtherCAT, never the cycle: PSRAM (2.8 KB) */
+static EXT_RAM_BSS_ATTR ecat_topology_t s_saved;
 static ecat_topo_meta_t s_saved_meta;
 static bool s_have_saved;
-static ecat_topology_t s_bus;
+static EXT_RAM_BSS_ATTR ecat_topology_t s_bus;
 static ecat_issues_t s_bus_issues;
 static ecat_compare_t s_cmp;
 static bool s_cmp_valid;

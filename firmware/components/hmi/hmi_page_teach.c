@@ -138,7 +138,7 @@ static void gscale(int a, hmi_scale_t *sc)
 static void message(const char *text, bool error)
 {
     hmi_set_text(s_t.message, text);
-    lv_obj_set_style_text_color(s_t.message, HMI_C(error ? HMI_CRITICAL : HMI_TEXT_2), 0);
+    hmi_set_text_color(s_t.message, error ? HMI_CRITICAL : HMI_TEXT_2);
 }
 
 static bool motion_ok(void)
@@ -329,8 +329,7 @@ static void update_card(void)
         snprintf(t, sizeof(t), "%.3f", now);
         hmi_set_text(s_t.cur_val[a], t);
         const double d = now - pt;
-        lv_obj_set_style_text_color(s_t.cur_val[a],
-                                    HMI_C(d < POS_TOLERANCE && d > -POS_TOLERANCE ? HMI_SUCCESS : HMI_CAUTION), 0);
+        hmi_set_text_color(s_t.cur_val[a], d < POS_TOLERANCE && d > -POS_TOLERANCE ? HMI_SUCCESS : HMI_CAUTION);
     }
     snprintf(t, sizeof(t), "%u %%", p->speed_pct);
     hmi_set_text(s_t.speed_value, t);
@@ -669,7 +668,7 @@ static void update(void)
     for (int a = 0; a < s_t.n_grp; a++) {
         all_on &= gax(a)->enabled;
     }
-    lv_obj_set_style_opa(s_t.goto_btn, all_on ? LV_OPA_COVER : LV_OPA_40, 0);
+    hmi_set_opa(s_t.goto_btn, all_on ? LV_OPA_COVER : LV_OPA_40);
     if (s_t.n_grp > 0) {
         hmi_scale_t sc;
         gscale(0, &sc);

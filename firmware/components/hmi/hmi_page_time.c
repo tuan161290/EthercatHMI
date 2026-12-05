@@ -215,7 +215,7 @@ static void tz_set_cb(int index, void *user)
 static void tz_cb(lv_event_t *e)
 {
     (void)e;
-    static char opts[TZ_COUNT * 10 + 1];
+    static EXT_RAM_BSS_ATTR char opts[TZ_COUNT * 10 + 1];
     if (opts[0] == '\0') {
         char *w = opts;
         for (int i = 0; i < TZ_COUNT; i++) {

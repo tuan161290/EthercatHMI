@@ -905,7 +905,7 @@ static int wifi_scan_print(void)
         printf("No scan result within 10 s.\n");
         return 1;
     }
-    static net_ap_t aps[NET_SCAN_MAX]; /* console task only */
+    static EXT_RAM_BSS_ATTR net_ap_t aps[NET_SCAN_MAX]; /* console task only */
     const int n = net_scan_results(aps, NET_SCAN_MAX);
     printf("%d network(s):\n", n);
     for (int i = 0; i < n; i++) {

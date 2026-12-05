@@ -332,5 +332,5 @@ lv_obj_t *hmi_icon(lv_obj_t *parent, hmi_icon_t icon, int32_t size, uint32_t col
 
 void hmi_icon_set_color(lv_obj_t *icon, uint32_t color)
 {
-    lv_obj_set_style_text_color(icon, HMI_C(color), 0); /* also invalidates the icon */
+    hmi_set_text_color(icon, color); /* invalidates the icon only on a change */
 }

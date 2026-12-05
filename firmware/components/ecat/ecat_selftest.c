@@ -9,6 +9,7 @@
 
 #include <string.h>
 #include "ecat_topology.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 
 static const char *TAG = "ecat_test";
@@ -34,8 +35,9 @@ static int s_pass;
     } while (0)
 
 /* Large structs stay out of the console task's stack. */
-static ecat_topology_t s_saved;
-static ecat_topology_t s_bus;
+/* Console "selftest" only: PSRAM (2.8 KB) */
+static EXT_RAM_BSS_ATTR ecat_topology_t s_saved;
+static EXT_RAM_BSS_ATTR ecat_topology_t s_bus;
 static ecat_compare_t s_cmp;
 static ecat_issues_t s_iss;
 

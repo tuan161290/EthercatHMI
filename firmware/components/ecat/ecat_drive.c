@@ -12,6 +12,7 @@
 #include "ecat_drive.h"
 #include "ecat_sdo.h"
 #include "ecat_topology.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 
 static const char *TAG = "ecat_drv";
@@ -41,7 +42,8 @@ typedef struct {
     ecat_drive_info_t info;
 } drive_t;
 
-static drive_t s_drv[ECAT_TOPO_MAX_SLAVES + 1]; /* by SOEM slave number */
+/* By SOEM slave number. Bus configuration only, never read by the cycle: PSRAM (1.2 KB). */
+static EXT_RAM_BSS_ATTR drive_t s_drv[ECAT_TOPO_MAX_SLAVES + 1];
 
 static drive_t *find(uint16_t slave)
 {

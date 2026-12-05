@@ -16,6 +16,7 @@
 #include <string.h>
 #include "ecat_coupler.h"
 #include "ecat_sdo.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "soem_esp.h"
 
@@ -27,7 +28,8 @@ static const char *TAG = "ecat_cpl";
 #define OBJ_RX_ASSIGN       0x1C12
 #define OBJ_TX_ASSIGN       0x1C13
 
-static ecat_coupler_t s_cpl[ECAT_TOPO_MAX_RACKS];
+/* Bus configuration and the 1 s status check, never the cycle: PSRAM (1.1 KB). */
+static EXT_RAM_BSS_ATTR ecat_coupler_t s_cpl[ECAT_TOPO_MAX_RACKS];
 
 static ecat_coupler_t *find(uint16_t slave)
 {

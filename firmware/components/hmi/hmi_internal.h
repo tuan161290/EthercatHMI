@@ -207,6 +207,27 @@ void hmi_show(lv_obj_t *obj, bool show);
 /** Set the text of a label only if it differs (no needless redraw). */
 void hmi_set_text(lv_obj_t *label, const char *text);
 
+/*
+ * Style setters that do nothing when the object already has that local value. LVGL redraws an object
+ * on every style set, equal value or not, so a page poll that sets the same colour each time keeps
+ * the screen rendering for nothing (measured in the simulator, 2026-12-05: Manual > Jog redrew 22
+ * frames/s while idle). Use these, not lv_obj_set_style_*(), for anything a timer sets again.
+ */
+void hmi_style_color(lv_obj_t *obj, lv_style_prop_t prop, uint32_t rgb, lv_style_selector_t sel);
+void hmi_style_num(lv_obj_t *obj, lv_style_prop_t prop, int32_t value, lv_style_selector_t sel);
+static inline void hmi_set_text_color(lv_obj_t *obj, uint32_t rgb)
+{
+    hmi_style_color(obj, LV_STYLE_TEXT_COLOR, rgb, 0);
+}
+static inline void hmi_set_bg_color(lv_obj_t *obj, uint32_t rgb)
+{
+    hmi_style_color(obj, LV_STYLE_BG_COLOR, rgb, 0);
+}
+static inline void hmi_set_opa(lv_obj_t *obj, lv_opa_t opa)
+{
+    hmi_style_num(obj, LV_STYLE_OPA, opa, 0);
+}
+
 /** 1 px divider (black 6 %) on the top edge of `obj`. */
 void hmi_divider_top(lv_obj_t *obj);
 

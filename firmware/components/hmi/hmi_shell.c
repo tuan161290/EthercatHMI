@@ -91,7 +91,7 @@ static void chip_style(chip_t *c, chip_kind_t kind)
 
 static void dot_color(lv_obj_t *dot, uint32_t color)
 {
-    lv_obj_set_style_bg_color(dot, HMI_C(color), 0);
+    hmi_set_bg_color(dot, color);
 }
 
 static void chip_create(chip_t *c, lv_obj_t *parent, bool with_icon)
@@ -253,7 +253,7 @@ static void update_badge(void)
     char t[8];
     snprintf(t, sizeof(t), total > 99 ? "99+" : "%d", total);
     hmi_set_text(s_badge_label, t);
-    lv_obj_set_style_bg_color(s_badge, HMI_C(errors ? HMI_CRITICAL : HMI_CAUTION), 0);
+    hmi_set_bg_color(s_badge, errors ? HMI_CRITICAL : HMI_CAUTION);
     hmi_show(s_badge, true);
 }
 

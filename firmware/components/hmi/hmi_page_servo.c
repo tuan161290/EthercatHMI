@@ -286,7 +286,7 @@ static const char *unit_of(const row_def_t *r, const hmi_scale_t *sc)
 static void message(const char *text, bool error)
 {
     hmi_set_text(s_s.message, text);
-    lv_obj_set_style_text_color(s_s.message, HMI_C(error ? HMI_CRITICAL : HMI_TEXT_2), 0);
+    hmi_set_text_color(s_s.message, error ? HMI_CRITICAL : HMI_TEXT_2);
 }
 
 /* ---- Values ---- */
@@ -594,7 +594,7 @@ static bool submit(ecat_sdo_job_t *job, phase_t phase)
 
 static void start_read(void)
 {
-    static ecat_sdo_job_t job;
+    static EXT_RAM_BSS_ATTR ecat_sdo_job_t job; /* not internal RAM: about 400 B each */
     memset(&job, 0, sizeof(job));
     for (int o = 0; o < O_COUNT; o++) {
         job.item[o].index = s_obj[o].index;
@@ -628,7 +628,7 @@ static void start_write(bool store)
         message(t, true);
         return;
     }
-    static ecat_sdo_job_t job;
+    static EXT_RAM_BSS_ATTR ecat_sdo_job_t job; /* not internal RAM: about 400 B each */
     memset(&job, 0, sizeof(job));
     for (int o = 0; o < O_COUNT; o++) {
         if (s_s.dirty[o]) {
@@ -663,7 +663,7 @@ static void job_poll(void)
     if (s_s.phase == PH_IDLE) {
         return;
     }
-    static ecat_sdo_job_t job;
+    static EXT_RAM_BSS_ATTR ecat_sdo_job_t job; /* not internal RAM: about 400 B each */
     const ecat_sdo_state_t st = ecat_sdo_poll(s_s.ticket, &job);
     if (st == ECAT_SDO_BUSY) {
         return;
@@ -794,7 +794,7 @@ static void axis_pick_cb(int index, void *user)
 static void axis_combo_cb(lv_event_t *e)
 {
     (void)e;
-    static char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
+    static EXT_RAM_BSS_ATTR char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
     opts[0] = '\0';
     for (int i = 0; i < s_s.n; i++) {
         if (i) {
@@ -825,7 +825,7 @@ static void status_update(void)
                  s_bv->phase == ECAT_BUS_PHASE_HELD ? "PRE-OP" : "starting");
     }
     hmi_set_text(s_s.status_text, t);
-    lv_obj_set_style_bg_color(s_s.status_dot, HMI_C(dot), 0);
+    hmi_set_bg_color(s_s.status_dot, dot);
 }
 
 static void poll_cb(lv_timer_t *t)

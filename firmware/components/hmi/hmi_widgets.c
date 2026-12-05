@@ -189,20 +189,18 @@ void hmi_tag_set(lv_obj_t *tag, const char *text, uint32_t bg, uint32_t fg)
 {
     const uint32_t n = lv_obj_get_child_count(tag);
     lv_obj_t *label = lv_obj_get_child(tag, (int32_t)n - 1);
-    lv_obj_set_style_bg_color(tag, HMI_C(bg), 0);
     if (bg == HMI_WHITE) {
-        lv_obj_set_style_bg_color(tag, lv_color_black(), 0); /* neutral: black at 6 % */
-        lv_obj_set_style_bg_opa(tag, HMI_STROKE_OPA, 0);
+        hmi_set_bg_color(tag, 0x000000); /* neutral: black at 6 % */
+        hmi_style_num(tag, LV_STYLE_BG_OPA, HMI_STROKE_OPA, 0);
     } else {
-        lv_obj_set_style_bg_opa(tag, LV_OPA_COVER, 0);
+        hmi_set_bg_color(tag, bg);
+        hmi_style_num(tag, LV_STYLE_BG_OPA, LV_OPA_COVER, 0);
     }
     if (n > 1) {
-        lv_obj_set_style_bg_color(lv_obj_get_child(tag, 0), HMI_C(fg), 0);
+        hmi_set_bg_color(lv_obj_get_child(tag, 0), fg);
     }
-    if (strcmp(lv_label_get_text(label), text) != 0) {
-        lv_label_set_text(label, text);
-    }
-    lv_obj_set_style_text_color(label, HMI_C(fg), 0);
+    hmi_set_text(label, text);
+    hmi_set_text_color(label, fg);
 }
 
 lv_obj_t *hmi_lamp(lv_obj_t *parent)
@@ -217,9 +215,9 @@ lv_obj_t *hmi_lamp(lv_obj_t *parent)
 
 void hmi_lamp_set(lv_obj_t *lamp, bool on, uint32_t color)
 {
-    lv_obj_set_style_bg_color(lamp, HMI_C(color), 0);
-    lv_obj_set_style_bg_opa(lamp, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(lamp, on ? 0 : 2, 0);
+    hmi_set_bg_color(lamp, color);
+    hmi_style_num(lamp, LV_STYLE_BG_OPA, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    hmi_style_num(lamp, LV_STYLE_BORDER_WIDTH, on ? 0 : 2, 0);
 }
 
 lv_obj_t *hmi_card_title(lv_obj_t *card, const char *text)
@@ -756,6 +754,33 @@ void hmi_set_text(lv_obj_t *label, const char *text)
     }
 }
 
+void hmi_style_color(lv_obj_t *obj, lv_style_prop_t prop, uint32_t rgb, lv_style_selector_t sel)
+{
+    if (obj == NULL) {
+        return;
+    }
+    const lv_color_t c = HMI_C(rgb);
+    lv_style_value_t cur;
+    if (lv_obj_get_local_style_prop(obj, prop, &cur, sel) == LV_STYLE_RES_FOUND && lv_color_eq(cur.color, c)) {
+        return;
+    }
+    const lv_style_value_t v = {.color = c};
+    lv_obj_set_local_style_prop(obj, prop, v, sel);
+}
+
+void hmi_style_num(lv_obj_t *obj, lv_style_prop_t prop, int32_t value, lv_style_selector_t sel)
+{
+    if (obj == NULL) {
+        return;
+    }
+    lv_style_value_t cur;
+    if (lv_obj_get_local_style_prop(obj, prop, &cur, sel) == LV_STYLE_RES_FOUND && cur.num == value) {
+        return;
+    }
+    const lv_style_value_t v = {.num = value};
+    lv_obj_set_local_style_prop(obj, prop, v, sel);
+}
+
 void hmi_divider_top(lv_obj_t *obj)
 {
     lv_obj_set_style_border_side(obj, LV_BORDER_SIDE_TOP, 0);
@@ -824,12 +849,13 @@ lv_obj_t *hmi_switch(lv_obj_t *parent, bool on)
 void hmi_switch_set(lv_obj_t *sw, bool on)
 {
     lv_obj_t *knob = lv_obj_get_child(sw, 0);
-    lv_obj_set_style_bg_color(sw, HMI_C(HMI_ACCENT), 0);
-    lv_obj_set_style_bg_opa(sw, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(sw, on ? HMI_C(HMI_ACCENT) : lv_color_black(), 0);
-    lv_obj_set_style_border_opa(sw, on ? LV_OPA_COVER : 140, 0); /* off: black at 55 % */
-    lv_obj_set_style_bg_color(knob, HMI_C(on ? HMI_WHITE : HMI_TEXT_2), 0);
-    lv_obj_align(knob, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -4 : 4, 0);
+    hmi_set_bg_color(sw, HMI_ACCENT);
+    hmi_style_num(sw, LV_STYLE_BG_OPA, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    hmi_style_color(sw, LV_STYLE_BORDER_COLOR, on ? HMI_ACCENT : 0x000000, 0);
+    hmi_style_num(sw, LV_STYLE_BORDER_OPA, on ? LV_OPA_COVER : 140, 0); /* off: black at 55 % */
+    hmi_set_bg_color(knob, on ? HMI_WHITE : HMI_TEXT_2);
+    hmi_style_num(knob, LV_STYLE_ALIGN, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0); /* lv_obj_align() */
+    lv_obj_set_pos(knob, on ? -4 : 4, 0); /* sets only a change */
 }
 
 /* ---- Drop-down list (combo box) ---- */

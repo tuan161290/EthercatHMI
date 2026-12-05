@@ -435,8 +435,8 @@ static void update_panel(void)
     const bool right_ok = !busy && (!s_ec.scan_view || (s_view.issues.n_blocking == 0 && s_view.bus.n_slaves > 0));
     lv_obj_set_state(s_ec.btn_left, LV_STATE_DISABLED, busy);
     lv_obj_set_state(s_ec.btn_right, LV_STATE_DISABLED, !right_ok);
-    lv_obj_set_style_opa(s_ec.btn_left, busy ? LV_OPA_40 : LV_OPA_COVER, 0);
-    lv_obj_set_style_opa(s_ec.btn_right, right_ok ? LV_OPA_COVER : LV_OPA_40, 0);
+    hmi_set_opa(s_ec.btn_left, busy ? LV_OPA_40 : LV_OPA_COVER);
+    hmi_set_opa(s_ec.btn_right, right_ok ? LV_OPA_COVER : LV_OPA_40);
 }
 
 static void update_all(void)
@@ -545,7 +545,7 @@ static void ask_leave_op(hmi_bus_req_t req)
 
 static void accept_dialog(void)
 {
-    static char body[512];
+    static EXT_RAM_BSS_ATTR char body[512];
     size_t used = 0;
     const ecat_compare_t *cmp = &s_view.cmp;
     unsigned axes, io;

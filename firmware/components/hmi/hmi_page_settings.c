@@ -243,7 +243,9 @@ static void ch_show(ch_t ch, int v)
     if (lv_slider_get_value(s_ch[ch].slider) != v) {
         lv_slider_set_value(s_ch[ch].slider, v, LV_ANIM_OFF);
     }
-    lv_label_set_text_fmt(s_ch[ch].value, "%d %%", v);
+    char t[8];
+    snprintf(t, sizeof(t), "%d %%", v);
+    hmi_set_text(s_ch[ch].value, t); /* from the poll: only a change */
 }
 
 static void unsaved_update(void)

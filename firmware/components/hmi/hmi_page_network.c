@@ -40,7 +40,7 @@ static void message(const char *text, bool error)
 {
     if (s_nw.message) {
         lv_label_set_text(s_nw.message, text);
-        lv_obj_set_style_text_color(s_nw.message, HMI_C(error ? HMI_CRITICAL : HMI_TEXT_2), 0);
+        hmi_set_text_color(s_nw.message, error ? HMI_CRITICAL : HMI_TEXT_2);
     }
 }
 
@@ -466,10 +466,10 @@ static void time_show(void)
         struct tm l;
         localtime_r(&now, &l);
         strftime(t, sizeof(t), "%Y-%m-%d %H:%M:%S", &l);
-        lv_obj_set_style_text_color(s_nw.clock_val, HMI_C(HMI_TEXT_2), 0);
+        hmi_set_text_color(s_nw.clock_val, HMI_TEXT_2);
     } else {
         snprintf(t, sizeof(t), "Not set");
-        lv_obj_set_style_text_color(s_nw.clock_val, HMI_C(HMI_CRITICAL), 0);
+        hmi_set_text_color(s_nw.clock_val, HMI_CRITICAL);
     }
     hmi_set_text(s_nw.clock_val, t);
     if (st->ntp_error[0]) {

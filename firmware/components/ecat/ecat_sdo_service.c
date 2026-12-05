@@ -5,6 +5,7 @@
 #include <string.h>
 #include "ecat_sdo.h"
 #include "ecat_sdo_service.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/task.h"
 
@@ -18,7 +19,7 @@ static ecx_contextt *s_ctx;
 static SemaphoreHandle_t s_bus_lock;
 static SemaphoreHandle_t s_lock; /* guards the fields below */
 static TaskHandle_t s_task;
-static ecat_sdo_job_t s_job;     /* ~300 B */
+static EXT_RAM_BSS_ATTR ecat_sdo_job_t s_job; /* 400 B, core 0 only: PSRAM */
 static uint32_t s_ticket;
 static ecat_sdo_state_t s_state = ECAT_SDO_NONE;
 
@@ -62,7 +63,7 @@ static uint32_t pop_abort(void)
 
 static void worker(void *arg)
 {
-    static ecat_sdo_job_t job; /* not on the stack */
+    static EXT_RAM_BSS_ATTR ecat_sdo_job_t job; /* not on the stack */
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         xSemaphoreTake(s_lock, portMAX_DELAY);

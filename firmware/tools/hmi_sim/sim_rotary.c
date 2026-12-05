@@ -33,8 +33,11 @@ static const hmi_io_ch_t s_out[16] = {
 
 static bool s_auto = true;
 
+extern int sim_status_calls;
+
 static void status_cb(hmi_mc_status_t *o)
 {
+    sim_status_calls++;
     o->state = s_auto ? HMI_MC_READY : HMI_MC_NOT_READY;
     o->auto_mode = s_auto;
     o->at_origin = s_auto; /* so main and main_manual show both looks of ORG */

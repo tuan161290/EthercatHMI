@@ -727,7 +727,7 @@ static lv_obj_t *column(lv_obj_t *body, int32_t w)
 
 static void axes_card(lv_obj_t *col)
 {
-    static char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
+    static EXT_RAM_BSS_ATTR char opts[ECAT_MAX_AXES * (ECAT_TOPO_NAME_LEN + 1)];
     opts[0] = '\0';
     for (uint8_t i = 0; i < s_ax.n_axes; i++) {
         if (i) {

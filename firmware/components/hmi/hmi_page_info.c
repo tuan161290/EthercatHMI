@@ -90,7 +90,7 @@ static void store_show(void)
     hmi_set_text(s_in.detail[MEM_STORE], line);
     const int used = st.size ? (int)((uint64_t)st.used * 100 / st.size) : 0;
     lv_bar_set_value(s_in.bar[MEM_STORE], used, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_in.bar[MEM_STORE], HMI_C(HMI_ACCENT), LV_PART_INDICATOR);
+    hmi_style_color(s_in.bar[MEM_STORE], LV_STYLE_BG_COLOR, HMI_ACCENT, LV_PART_INDICATOR);
 }
 
 static void mem_show(mem_t m)
@@ -113,8 +113,8 @@ static void mem_show(mem_t m)
     hmi_set_text(s_in.detail[m], line);
     const int used = total ? (int)((total - free_b) * 100 / total) : 0;
     lv_bar_set_value(s_in.bar[m], used, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_in.bar[m], HMI_C(used >= 90 ? HMI_CRITICAL : used >= 75 ? HMI_CAUTION : HMI_ACCENT),
-                              LV_PART_INDICATOR);
+    hmi_style_color(s_in.bar[m], LV_STYLE_BG_COLOR, used >= 90 ? HMI_CRITICAL : used >= 75 ? HMI_CAUTION : HMI_ACCENT,
+                    LV_PART_INDICATOR);
 }
 
 static void dev_dynamic(void)
