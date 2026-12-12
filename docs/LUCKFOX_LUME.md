@@ -79,7 +79,53 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
 - Nối dây: `eth0` vào mạng LAN (SSH, deploy, NTP), `eth1` vào cổng IN của slave EtherCAT đầu tiên. **Chưa kiểm** cổng RJ45 nào trên board là `eth0`/`eth1`.
 
-## 5. Việc còn lại (theo thứ tự)
+## 5. EtherCAT trên nhân thời gian thực E907 (AMP)
+
+Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) của T153, còn Linux trên A7 giữ HMI (2026-12-12). Bước 1, thử xem có làm được không, **đã chạy được trên board ngày 2026-12-12**: `luckfox/e907/`.
+
+### SDK có sẵn gì (đọc trong container `lume-build`)
+
+- Driver GMAC cho E907: `rtos/lichee/hal_v2/hal/source/ethernet/dwmac` (`hal_dwmac_send()` / `hal_dwmac_recv()`, polling, không cần lwIP). Cấu hình `t153_e907_demo` đã bật `DRIVERS_V2_ETH_DWMAC`.
+- Ví dụ `hal_v2/hal/examples/ethernet/platform_config/sun8iw22_board_init.c` viết cho board EVB của Allwinner (PHY RTL8211F ở địa chỉ 1, reset PK7), không đúng với Lume.
+- Lume (`device/config/chips/t153/configs/luckfox_lume/linux-5.10-origin/board.dts`):
+  - GMAC1 = `eth1` = 4510000.ethernet: RGMII, chân PG0–13, tx-delay 10, rx-delay 8, PHY Maxio 7b74.4412 ở địa chỉ 2, reset PC8.
+  - GMAC0 = `eth0`: PHY địa chỉ 1, reset PC11.
+  - **Cả hai PHY nằm trên `mdio0`, bus MDIO của GMAC0.** Vì vậy MDIO thuộc về Linux. Từ Linux đọc/ghi PHY 2 bằng `phytool read eth0/2/<reg>`.
+- Kernel có AW remoteproc, `rpmsg_ctrl` và PREEMPT. Kernel **không có** `/dev/mem`, RPBUF, rpmsg char hay UIO, nên Linux và E907 nói chuyện qua RPMsg: `echo <tên> > /sys/class/rpmsg/rpmsg_ctrl-e907_rproc@1a00000/open` tạo `/dev/rpmsgN`.
+- Vùng nhớ không cache của E907 chỉ có 100 KB, và các ví dụ ethernet của SDK đã chiếm khoảng 98 KB. Project của mình tắt `HAL_TEST_ETHERNET` và dùng 38 KB.
+
+### Firmware thử (`luckfox/e907/src/ehmi_e907.c`)
+
+- Project `t153_e907_ehmi` là bản chép của `t153_e907/demo`, cộng file của mình. `install_sdk.sh` chép vào SDK; project demo không bị sửa. Ngoài ra có thêm một mục trong `projects/Kconfig` và một dòng trong `projects/t153_e907/Makefile`.
+- Build trong container:
+  - `bash install_sdk.sh <thư mục src> build`, chạy với user `build`;
+  - kết quả ở `rtos/lichee/rtos/build/t153_e907_ehmi/img/rt_system.elf`, chép lên board thành `/lib/firmware/ehmi_e907.elf`.
+- Endpoint RPMsg `ehmi` nhận các lệnh: `info`, `regs`, `phy on|off`, `init`, `speed 100|1000`, `mlb on|off`, `txclk 0|1|2`, `run [chu kỳ]`, `stop`, `down`.
+- `run N`: mỗi 1 ms (`vTaskDelayUntil`, tick 1000 Hz) gửi một khung BRD 0x0130, chờ khung về, rồi đo RTT và chu kỳ bằng bộ đếm 24 MHz.
+- Linux vẫn giữ clock, chân và PHY của GMAC1. E907 chỉ dùng thanh ghi MAC/MTL/DMA.
+  - `echo on > /sys/bus/platform/devices/4510000.ethernet/power/control` giữ clock bus khi `ip link set eth1 down`; nếu không, runtime PM của stmmac tắt nó.
+  - Khi ifdown, `phy_detach()` của Linux giữ PHY 2 trong reset (PC8). Lệnh `phy on` của E907 nhả reset ra.
+- **Ở 100 Mbit/s phải dùng clock TX nội** (`HAL_DWMAC_TX_CLK_RGMII_INT`). Clock ngoài, như Linux dùng ở 1 Gbit/s, không cho khung nào quay về.
+
+### Kết quả 2026-12-12 (`test_loopback.sh`, PHY 2 loopback 100 full, không có slave)
+
+| | Không tải | 4 nhân A7 chạy `dd` (load 3) |
+|---|---|---|
+| Khung về | 2000/2000 | 40000/40000 (sau giai đoạn ổn định) |
+| RTT min / tb / max | 10,9 / 11,6 / 14,0 µs | 12,4 / 16,1 / 19,5 µs |
+| Chu kỳ 1 ms | 998,8–1001,5 µs | 998,1–1003,0 µs |
+
+- Khoảng 0,9 s đầu sau khi khởi tạo GMAC thì mất khung (chu kỳ 0–894). Bộ đếm RX của chính MAC cũng thiếu đúng số đó, nên khung mất trên đường RGMII/PHY, không phải do phần mềm. Firmware thật phải chờ link ổn định trước khi quét bus.
+- Tải trên Linux chỉ làm RTT tăng khoảng 4 µs (tranh DRAM) và chu kỳ lệch thêm khoảng 1,5 µs.
+
+### Bước tiếp theo
+
+1. Thử với slave thật. Cần **đổi dây**: hiện SSH đi qua `eth1` vì cáp PC cắm vào cổng đó. Cáp LAN phải sang cổng `eth0`, slave cắm vào cổng `eth1`, và đặt IP cho `eth0`.
+2. Port SOEM lên E907 (`nicdrv` trên `hal_dwmac_*`, OSAL trên FreeRTOS), rồi `ecat_axis`, `ecat_io`, topology và SDO.
+3. Phía Linux: thay các lệnh gọi ecat bằng proxy qua RPMsg (snapshot trạng thái khoảng 50 Hz, lệnh từ HMI).
+4. Giao GMAC1 hẳn cho E907: tắt `gmac1` trong device tree của Linux. Khi đó E907 tự bật clock, chân và reset PHY. PHY tự đàm phán 100 full với slave nên không cần MDIO.
+
+## 6. Việc còn lại (theo thứ tự)
 
 1. Build lần đầu trong container, sửa lỗi biên dịch.
 2. Chạy trên board không có slave: ảnh, hướng xoay, cảm ứng, đèn nền (`/sys/class/backlight`), FPS (`ehmi-cmd cpu 10`), RAM (`mem`).
