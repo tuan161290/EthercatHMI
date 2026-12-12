@@ -324,7 +324,9 @@ esp_err_t board_lcd_init(board_lcd_panel_t panel, board_lcd_t *out)
     const esp_lcd_dsi_bus_config_t bus = {
         .bus_id = 0,
         .num_data_lanes = DSI_LANES,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        /* 0: IDF picks the source the chip revision has (XTAL on v3.x). MIPI_DSI_PHY_CLK_SRC_DEFAULT is
+         * the v1.x PLL_F20M and aborts in mipi_dsi_ll.h on the user's v3.2 chip (2026-12-12). */
+        .phy_clk_src = 0,
         .lane_bit_rate_mbps = CONFIG_BOARD_LCD_DSI_LANE_MBPS,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus, &dsi), TAG, "DSI bus");

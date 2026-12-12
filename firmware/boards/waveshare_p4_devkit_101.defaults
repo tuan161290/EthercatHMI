@@ -3,14 +3,18 @@
 # (apps/<app>/CMakeLists.txt). docs/BOARD_WAVESHARE.md.
 CONFIG_BOARD_WAVESHARE_P4_DEVKIT_101=y
 
-# The Type-C port for flashing goes through a CH343P USB-UART bridge (schematic
-# ESP32-P4-Module-DEV-KIT.pdf, read 2026-12-12) to UART0 (GPIO37/38, docs.waveshare.com pin table),
-# not to the P4's USB-Serial-JTAG: log and console on UART0.
-CONFIG_ESP_CONSOLE_UART_DEFAULT=y
-# CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG is not set
-CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
-CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+# The user's board reads ESP32-P4 revision v3.2, 400 MHz, 16 MB flash (esptool flash-id, 2026-12-12;
+# MAC e8:f6:0a:eb:38:f1). Images for v1.x and v3.x are not interchangeable.
+# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+
+# Log and console stay on the P4's USB-Serial-JTAG, as on the Guition board: the Type-C port the user
+# flashes through enumerates as 303A:1001 (USB-Serial-JTAG), not as the CH343P seen in the schematic.
 
 # The portrait panel is shown landscape: esp_lvgl_port turns each flushed area with the PPA instead of
 # the CPU (esp_lvgl_port Kconfig LVGL_PORT_ENABLE_PPA).
 CONFIG_LVGL_PORT_ENABLE_PPA=y
+
+# The v3 bootloader with INFO logs is 0x61C0 bytes, over the 0x6000 that fit before the partition table
+# at 0x8000 (firmware/partitions.csv, shared by both boards). Warnings and errors only: it fits.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
