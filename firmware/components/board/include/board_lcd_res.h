@@ -20,6 +20,14 @@
 #endif
 #define BOARD_NAME "Waveshare P4 DEV-KIT 10.1\""
 #define BOARD_LCD_FBS 2 /* DPI frame buffers: the HMI draws into the hidden one (hmi_present.c) */
+#elif CONFIG_BOARD_LUCKFOX_LUME
+/* Luckfox Lume (Linux, luckfox/): the panel is turned by the port's present stage (G2D or software,
+ * luckfox/board/board_display_lume.c), not by LVGL, so to the HMI the screen is the landscape picture. */
+#define BOARD_LCD_H_RES LUME_UI_H_RES
+#define BOARD_LCD_V_RES LUME_UI_V_RES
+#define BOARD_LCD_ROTATION 0
+#define BOARD_NAME "Luckfox Lume " LUME_PANEL_NAME
+#define BOARD_LCD_FBS 1
 #else
 #define BOARD_LCD_H_RES 1024
 #define BOARD_LCD_V_RES 600

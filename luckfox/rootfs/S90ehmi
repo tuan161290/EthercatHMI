@@ -1,0 +1,38 @@
+#!/bin/sh
+# EtherCAT HMI (luckfox/): start at boot instead of the Luckfox LVGL demo.
+# Install: /etc/init.d/S90ehmi, the program in /opt/ehmi/ehmi (tools/deploy.ps1 does both) and
+# disable /etc/init.d/S71lvgl_launcher (chmod -x): both would draw on /dev/fb0.
+# Settings (EHMI_*) can be put in /opt/ehmi/ehmi.env, one VAR=value per line.
+
+DAEMON=/opt/ehmi/ehmi
+PIDFILE=/run/ehmi.pid
+LOG=/var/log/ehmi.log
+
+[ -f /opt/ehmi/ehmi.env ] && set -a && . /opt/ehmi/ehmi.env && set +a
+ECAT_IF=${EHMI_ECAT_IF:-eth1}
+
+start() {
+    [ -x "$DAEMON" ] || { echo "ehmi: $DAEMON missing"; return 1; }
+    # The EtherCAT port carries no IP traffic: no address, no DHCP client of its own.
+    for pid in $(pgrep -f "udhcpc.*$ECAT_IF" 2>/dev/null); do kill "$pid"; done
+    ip addr flush dev "$ECAT_IF" 2>/dev/null
+    ip link set "$ECAT_IF" up 2>/dev/null
+    # fbcon owns the screen during boot (logo -> console -> HMI): let go of it, as S71 did for the demo.
+    for vt in /sys/class/vtconsole/vtcon*/bind; do [ -w "$vt" ] && echo 0 > "$vt"; done
+    # Keep the log small on NAND: the previous run's log is kept once.
+    [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c "exec $DAEMON >$LOG 2>&1"
+    echo "ehmi started (log $LOG, commands: ehmi-cmd <command>)"
+}
+
+stop() {
+    start-stop-daemon -K -p "$PIDFILE" -s TERM 2>/dev/null
+    rm -f "$PIDFILE"
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; sleep 1; start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

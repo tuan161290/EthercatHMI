@@ -160,8 +160,12 @@ static void dev_static(void)
 
     esp_chip_info_t chip;
     esp_chip_info(&chip);
+#if CONFIG_BOARD_LUCKFOX_LUME
+    snprintf(t, sizeof(t), "Allwinner T153 \xC2\xB7 %d x Cortex-A7", chip.cores);
+#else
     snprintf(t, sizeof(t), "ESP32-P4 v%d.%d \xC2\xB7 %d MHz", chip.revision / 100, chip.revision % 100,
              CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+#endif
     hmi_set_text(s_in.dev[DEV_CHIP], t);
 
     uint32_t flash = 0;
