@@ -2,7 +2,7 @@
 
 Board thứ hai của firmware (người dùng chọn ngày 2026-12-12), chạy song song với board Guition JC1060 (`docs/BOARD.md`). Cùng một mã nguồn; board được chọn lúc build.
 
-**Chưa chạy trên phần cứng.** Mọi thông tin dưới đây lấy từ tài liệu và mã nguồn của Waveshare. Những mục ghi "chưa xác minh" cần kiểm tra khi có board.
+**Đã chạy trên board của người dùng ngày 2026-12-12** (MAC e8:f6:0a:eb:38:f1). Kết quả ở mục 6. Những mục còn ghi "chưa xác minh" vẫn cần kiểm tra.
 
 ## 1. Nguồn
 
@@ -29,9 +29,9 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
 | Cảm ứng | GT911, RST 22, INT 21 | GT9271, **không có chân RST/INT** | WS-PANEL, WS-BSP |
 | Reset màn / đèn nền | GPIO0 / PWM GPIO23 | bộ điều khiển trong màn ở **I2C 0x45**: thanh ghi 0x95 bật nguồn, 0x96 độ sáng 0–255 | WS-JD dòng 133–142, WS-BSP |
 | USB host | cổng OTG HS, hub USB-C mua ngoài | hub **CH334F** trên board, 4 cổng Type-A; đường lên tên `USBHSD1` (có lẽ là OTG HS, **chưa xác minh**) | WS-SCH |
-| Nạp / console | USB-Serial-JTAG | Type-C qua chip **CH343P** vào UART0 (GPIO37/38) | WS-SCH, WS-DOC |
-| RTC | RX8025T ở 0x32 | không thấy chip RTC trong sơ đồ, chỉ có chỗ cắm pin "RTC BAT" (**chưa xác minh** pin này nuôi gì) | WS-SCH |
-| Revision chip | v1.3 | **chưa biết** (ESP32-P4NRW32X) | — |
+| Nạp / console | USB-Serial-JTAG | **USB-Serial-JTAG** của P4: cổng Type-C người dùng cắm hiện ra là 303A:1001 (2026-12-12). Sơ đồ có chip CH343P, chưa rõ nối vào cổng nào | đo trên board, WS-SCH |
+| RTC | RX8025T ở 0x32 | không có chip ở 0x32 (log 2026-12-12: "no RTC at 0x32"), chỉ có chỗ cắm pin "RTC BAT" (**chưa xác minh** pin này nuôi gì) | WS-SCH, đo trên board |
+| Revision chip | v1.3 | **v3.2**, 400 MHz, flash GigaDevice 16 MB (esptool 2026-12-12) | đo trên board |
 
 ## 3. Trong firmware
 
@@ -47,7 +47,9 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
 - **Xoay ngang:** LVGL xoay 90° (Kconfig `BOARD_LCD_ROTATION`: 90 hoặc 270). `esp_lvgl_port` xoay từng vùng vẽ bằng PPA (`CONFIG_LVGL_PORT_ENABLE_PPA`). Toạ độ cảm ứng được LVGL xoay theo.
 - **Đèn nền:** ghi thanh ghi 0x96, tắt cho đến khi có khung hình đầu tiên.
 - **Cảm ứng:** driver GT911, thử địa chỉ 0x5D rồi 0x14.
-- **Console:** UART0 115200. Lệnh `screenshot` gửi khung hình gốc 800×1280 kèm `rot 90`, `tools/screenshot.py` xoay lại. Qua UART 115200 nên chậm (ước tính vài chục giây).
+- **Chip v3.x:** file defaults của board tắt `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` và chọn 400 MHz. Bootloader v3 với log INFO dài 0x61C0 byte, không vừa 0x6000 trước bảng phân vùng ở 0x8000, nên board này để log bootloader ở mức WARN.
+- **Nguồn xung PHY của DSI:** `phy_clk_src = 0` để IDF tự chọn theo revision (XTAL trên v3). `MIPI_DSI_PHY_CLK_SRC_DEFAULT` là nguồn của v1.x và làm chip v3.2 bị `abort()` trong `mipi_dsi_ll.h`.
+- **Console:** USB-Serial-JTAG như board Guition. Lệnh `screenshot` gửi khung hình gốc 800×1280 kèm `rot 90`, `tools/screenshot.py` xoay lại (1,4 s).
 - **Simulator:** `FW_APP=rotary FW_BUILD=D:/esp/build/ehmi_rotary_ws101 SIM_BUILD=D:/esp/build/hmi_sim_ws101 python firmware/tools/hmi_sim/sim_build.py run main ...` render ở 1280×800. Mọi trang hiển thị được (2026-12-12). Bố cục chỉ co giãn từ bản 1024×600, chưa chỉnh riêng cho màn lớn.
 
 ## 4. Build
@@ -59,12 +61,17 @@ cmake -G Ninja -DPYTHON_DEPS_CHECKED=1 -DPYTHON=D:\esp\tools61\python_env\idf6.1
 ninja
 ```
 
-Hoặc `idf.py -B D:\esp\build\ehmi_rotary_ws101 -DBOARD=waveshare_p4_devkit_101 build` từ `firmware\apps\rotary`. Build được ngày 2026-12-12. `flash.bat` / `flash.ps1` chưa biết chọn board.
+Hoặc `idf.py -B D:\esp\build\ehmi_rotary_ws101 -DBOARD=waveshare_p4_devkit_101 build` từ `firmware\apps\rotary`. Build được ngày 2026-12-12. `flash.bat` / `flash.ps1` chưa biết chọn board. Nạp:
+
+```powershell
+cd D:\esp\build\ehmi_rotary_ws101
+python -m esptool --chip esp32p4 -p COM15 -b 921600 --before default-reset --after hard-reset write-flash "@flash_args"
+```
 
 ## 5. Khi có board: kiểm tra theo thứ tự
 
-1. Cài driver CH343 nếu Windows chưa nhận cổng COM.
-2. `python -m esptool --chip esp32p4 -p COMx flash-id`: xem **revision chip**. Nếu là v3.x, cần thêm `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n` vào file defaults của board, vì ảnh build cho v1.x không chạy trên v3.x.
+1. Cắm cổng Type-C nạp; Windows nhận là USB-Serial-JTAG (303A:1001).
+2. `python -m esptool --chip esp32p4 -p COMx flash-id`: xem **revision chip**. File defaults hiện build cho v3.x (board của người dùng là v3.2); board v1.x cần build lại với `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`.
 3. Sao lưu 16 MB flash gốc (`read-flash 0 0x1000000`) trước khi ghi.
 4. Nạp, rồi đọc log:
    - bộ điều khiển màn ở 0x45 có trả lời không;
@@ -76,3 +83,11 @@ Hoặc `idf.py -B D:\esp\build\ehmi_rotary_ws101 -DBOARD=waveshare_p4_devkit_101
 7. Cắm 2 cáp PL2303 vào 2 cổng Type-A: `usb info`, rồi PLC và đầu đo.
 8. Cáp EtherCAT: `topo`, OP, WKC.
 9. `clock`: đồng hồ có còn sau khi tắt nguồn không (pin RTC).
+
+## 6. Kết quả trên board (2026-12-12)
+
+- Chip v3.2, PSRAM 32 MB 200 MHz, flash GigaDevice 16 MB. Bản sao lưu 16 MB trước lần nạp đầu: `D:\esp\backup\e8f60aeb38f1\factory_full_16MB.bin`. Board đã có một firmware khác dùng cùng định dạng kho cài đặt: các khoá `insp_m`, `insp_r0`, `lc_cal`, `res_cnt`, `panel_cfg`, `wifi` và `display` (độ sáng 25 %, B 89 %) có sẵn trước khi nạp, nên bản sao lưu đó không phải firmware gốc của Waveshare.
+- Lần nạp đầu bị `abort()` trong `esp_lcd_new_dsi_bus` (nguồn xung PHY của v1.x). Đã sửa.
+- Bộ điều khiển màn ở 0x45 trả lời; `LCD ID 93 65 04` (JD9365); PPA xoay; cảm ứng GT9271 (`TouchPad_ID 0x39 0x32 0x37`, tức "927") ở **0x5D**.
+- HMI lên ở 1280×800 sau 2,6 s, RAM trong còn trống 268 KB lúc "HMI up"; `mem` sau khởi động: 150 KB trống, khối lớn nhất 104 KB.
+- Chưa kiểm tra: hình trên màn có đúng hướng và đúng màu không, chạm có đúng chỗ không, hub USB với cáp PL2303, EtherCAT, Wi-Fi, pin RTC.
