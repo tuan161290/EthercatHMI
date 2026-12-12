@@ -989,8 +989,12 @@ void app_core_start(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "HMI start failed (%s); EtherCAT keeps running", esp_err_to_name(err));
     }
+#if CONFIG_BOARD_GUITION_JC1060
     ESP_LOGI(TAG, "LCD panel: %s. Wrong colours, flicker or a black screen: type 'panel old' or 'panel new', "
              "then press RESET.", board_lcd_panel_name(s_panel_active));
+#else
+    ESP_LOGI(TAG, "Board %s, panel %s", BOARD_NAME, board_lcd_panel_name(s_panel_active));
+#endif
 #endif
 
     ESP_LOGI(TAG, "EtherCAT master test, cycle %d us, RT core %d", CONFIG_APP_ECAT_CYCLE_US, CONFIG_SOEM_RT_CORE);

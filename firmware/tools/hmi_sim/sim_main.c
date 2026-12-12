@@ -11,8 +11,8 @@
 #include <time.h>
 #include "hmi_internal.h"
 
-#define W BOARD_LCD_H_RES
-#define H BOARD_LCD_V_RES
+#define W BOARD_UI_H_RES /* the HMI as laid out (a rotated panel is drawn unrotated here) */
+#define H BOARD_UI_V_RES
 
 static uint16_t s_fb[W * H];
 

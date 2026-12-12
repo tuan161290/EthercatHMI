@@ -1,6 +1,9 @@
 /*
- * 7" 1024x600 MIPI-DSI panel (JD9165 driver IC), GT911 touch and LEDC backlight.
- * Hardware facts and sources: docs/BOARD.md sections 3.2 (display), 3.3 (touch) and 5 (panel variants).
+ * Display, touch and backlight of the selected board (board_lcd_res.h has the sizes):
+ *   Guition JC1060: 7" 1024x600 MIPI-DSI panel (JD9165), GT911 touch, LEDC backlight
+ *     (board_display.c; docs/BOARD.md sections 3.2, 3.3 and 5).
+ *   Waveshare P4 DEV-KIT + 10.1-DSI-TOUCH-A: 800x1280 JD9365, GT9271 touch, backlight through the
+ *     panel's controller at I2C 0x45 (board_display_ws101.c; docs/BOARD_WAVESHARE.md).
  *
  * Call everything from a task on core 0: the DSI/DMA2D and I2C interrupts are installed on the
  * calling core, and core 1 belongs to EtherCAT.
@@ -16,11 +19,10 @@
 extern "C" {
 #endif
 
-#define BOARD_LCD_H_RES 1024
-#define BOARD_LCD_V_RES 600
+#include "board_lcd_res.h"
 
 /**
- * The board ships with one of two glass panels behind the same JD9165. They need different
+ * Guition only: the board ships with one of two glass panels behind the same JD9165. They need different
  * init tables and horizontal timing, and cannot be told apart at run time (docs/BOARD.md 5).
  */
 typedef enum {
@@ -36,11 +38,12 @@ typedef struct {
 /** @return the panel selected in menuconfig (Board > LCD panel variant) */
 board_lcd_panel_t board_lcd_panel_default(void);
 
-/** @return "New", "Old" or "?" */
+/** @return "New", "Old" or "?"; on the Waveshare board its panel's name */
 const char *board_lcd_panel_name(board_lcd_panel_t panel);
 
 /**
- * Bring up the display for `panel`: backlight PWM (off), D-PHY power, DSI bus, JD9165 init.
+ * Bring up the display (Guition: for `panel`; Waveshare: `panel` is ignored): backlight off, D-PHY
+ * power, DSI bus, panel init.
  * The panel then shows its frame buffer; turn the backlight on with board_lcd_backlight_set().
  */
 esp_err_t board_lcd_init(board_lcd_panel_t panel, board_lcd_t *out);
@@ -49,8 +52,9 @@ esp_err_t board_lcd_init(board_lcd_panel_t panel, board_lcd_t *out);
 esp_err_t board_lcd_backlight_set(int percent);
 
 /**
- * I2C bus 1 (shared with the ES8311 codec and the RTC) and the GT911 touch controller.
- * RST and INT are driven so the controller always comes up at address 0x5D.
+ * I2C bus 1 (shared with the ES8311 codec and the RTC) and the touch controller (GT911 driver).
+ * Guition: RST and INT are driven so the controller always comes up at address 0x5D.
+ * Waveshare: GT9271 without RST/INT lines; 0x5D is tried first, then 0x14.
  */
 esp_err_t board_touch_init(esp_lcd_touch_handle_t *out);
 

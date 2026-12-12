@@ -32,7 +32,17 @@ DRIVE = "D:" if os.path.isdir("D:/esp") else "C:"
 FW_BUILD = os.environ.get("FW_BUILD", DRIVE + "/esp/build/ehmi_" + APP)
 BUILD = os.environ.get("SIM_BUILD", DRIVE + "/esp/build/hmi_sim")
 EXE = os.path.join(BUILD, "hmi_sim.exe")
-W, H = 1024, 600
+
+
+def screen_size():
+    """The HMI's size for the firmware build's board (components/board/include/board_lcd_res.h)."""
+    cfg = os.path.join(FW_BUILD, "config", "sdkconfig.h")
+    if os.path.isfile(cfg) and "CONFIG_BOARD_WAVESHARE_P4_DEVKIT_101 1" in open(cfg).read():
+        return 1280, 800  # 800x1280 panel shown landscape
+    return 1024, 600
+
+
+W, H = screen_size()
 
 # Firmware HMI files that need the real board (display start, frame buffer, touch log, PSRAM heap):
 # sim_main.c and sim_fake.c stand in for what the pages use from them.
@@ -50,6 +60,7 @@ INCLUDES = [
     os.path.join(FW, "components", "ecat", "include"),
     os.path.join(FW, "components", "machine", "include"),
     os.path.join(FW, "components", "net", "include"),
+    os.path.join(FW, "components", "board", "include"),  # board_lcd_res.h (after include/: the stand-ins win)
     LVGL,
     os.path.join(LVGL, "src"),
 ]

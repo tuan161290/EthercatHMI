@@ -192,7 +192,7 @@ static void tick_cb(lv_timer_t *timer)
         s_sp.screen = NULL;
         return;
     }
-    lv_obj_set_width(s_sp.bar, (int32_t)(BOARD_LCD_H_RES * ms / CONFIG_HMI_SPLASH_MS));
+    lv_obj_set_width(s_sp.bar, (int32_t)(BOARD_UI_H_RES * ms / CONFIG_HMI_SPLASH_MS));
     for (int i = 0; i < N_LINES && ms >= (uint32_t)i * LINE_MS; i++) {
         if (s_lines[i].fn == l_machine && hmi_machine() == NULL) {
             continue; /* not registered yet, or an app without a machine */
@@ -220,7 +220,7 @@ void hmi_splash_create(void)
 
     lv_obj_t *left = hmi_box(scr, LV_FLEX_FLOW_COLUMN, 6);
     lv_obj_set_pos(left, MARGIN, 0);
-    lv_obj_set_size(left, LEFT_W, BOARD_LCD_V_RES);
+    lv_obj_set_size(left, LEFT_W, BOARD_UI_V_RES);
     lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *img = lv_image_create(left);
     lv_image_set_src(img, &logo);
@@ -230,7 +230,7 @@ void hmi_splash_create(void)
 
     lv_obj_t *log = hmi_box(scr, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_pos(log, MARGIN + LEFT_W + MARGIN, MARGIN);
-    lv_obj_set_size(log, BOARD_LCD_H_RES - LEFT_W - 3 * MARGIN, BOARD_LCD_V_RES - 2 * MARGIN);
+    lv_obj_set_size(log, BOARD_UI_H_RES - LEFT_W - 3 * MARGIN, BOARD_UI_V_RES - 2 * MARGIN);
     lv_obj_set_style_bg_color(log, HMI_C(0xF5F7FA), 0);
     lv_obj_set_style_bg_opa(log, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(log, 8, 0);
@@ -256,7 +256,7 @@ void hmi_splash_create(void)
     }
 
     s_sp.bar = hmi_box(scr, -1, 0);
-    lv_obj_set_pos(s_sp.bar, 0, BOARD_LCD_V_RES - 6);
+    lv_obj_set_pos(s_sp.bar, 0, BOARD_UI_V_RES - 6);
     lv_obj_set_size(s_sp.bar, 0, 6);
     lv_obj_set_style_bg_color(s_sp.bar, HMI_C(C_BAR), 0);
     lv_obj_set_style_bg_opa(s_sp.bar, LV_OPA_COVER, 0);

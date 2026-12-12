@@ -9,6 +9,15 @@ set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../components")
 if(NOT DEFINED SDKCONFIG_DEFAULTS)
     set(SDKCONFIG_DEFAULTS
         "${CMAKE_CURRENT_LIST_DIR}/../../sdkconfig.defaults;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+    # -D BOARD=<name> adds firmware/boards/<name>.defaults last (no BOARD: the Guition board).
+    # Give each board its own build folder: the sdkconfig lives there.
+    if(DEFINED BOARD AND NOT BOARD STREQUAL "")
+        set(_board_defaults "${CMAKE_CURRENT_LIST_DIR}/../../boards/${BOARD}.defaults")
+        if(NOT EXISTS "${_board_defaults}")
+            message(FATAL_ERROR "BOARD=${BOARD}: ${_board_defaults} does not exist")
+        endif()
+        list(APPEND SDKCONFIG_DEFAULTS "${_board_defaults}")
+    endif()
 endif()
 # The configuration lives in the build folder, so builds with other IDF versions or settings do
 # not share one sdkconfig.

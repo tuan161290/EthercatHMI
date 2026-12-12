@@ -1,5 +1,6 @@
 /*
- * Display, backlight and touch bring-up for the JC1060P470C_I_W_Y.
+ * Display, backlight and touch bring-up for the JC1060P470C_I_W_Y (CONFIG_BOARD_GUITION_JC1060;
+ * the Waveshare board is board_display_ws101.c).
  *
  * Follows the vendor BSP (docs/BOARD.md section 0: BSP_N.c = New panel, BSP_O.c = Old panel),
  * with two deliberate differences:
@@ -7,6 +8,10 @@
  *   - the GT911 RST/INT lines (GPIO22/21) are driven, so its I2C address does not depend on
  *     the power-up state of INT (the BSP leaves them NC, docs/BOARD.md 3.3).
  */
+
+#include "sdkconfig.h"
+
+#if CONFIG_BOARD_GUITION_JC1060
 
 #include <inttypes.h>
 #include "board_display.h"
@@ -333,3 +338,5 @@ esp_err_t board_touch_init(esp_lcd_touch_handle_t *out)
     }
     return ret;
 }
+
+#endif /* CONFIG_BOARD_GUITION_JC1060 */

@@ -1,6 +1,10 @@
 """Save what the HMI screen shows as a PNG, over the USB console (firmware command 'screenshot').
 
-    python tools/screenshot.py COM3 [out.png]
+    python tools/screenshot.py COM3 [out.png] [baud]
+
+The baud rate matters only on a board whose console is a UART (Waveshare P4 DEV-KIT: CH343P,
+CONFIG_ESP_CONSOLE_UART_BAUDRATE); the USB-Serial-JTAG console of the Guition board ignores it.
+A portrait panel shown landscape ("rot 90|270" in the header) is turned back to the HMI's view.
 
 The board keeps running: the port is opened without touching the reset lines. Needs pyserial
 (it is in the ESP-IDF Python environment). Format: components/hmi/hmi_screenshot.c.
@@ -47,6 +51,20 @@ def rgb565_to_rgb(raw):
     return rgb
 
 
+def unrotate(raw, w, h, rot):
+    """The panel's frame buffer (w x h) back to the HMI's view (h x w). LVGL places the HMI's point
+    (x, y) at (y, h - 1 - x) for 90 degrees and at (w - 1 - y, x) for 270 (lv_display_rotate_area)."""
+    src = memoryview(bytes(raw)).cast("H")
+    out = bytearray(len(raw))
+    dst = memoryview(out).cast("H")
+    lw, lh = h, w
+    for y in range(lh):
+        for x in range(lw):
+            px, py = (y, h - 1 - x) if rot == 90 else (w - 1 - y, x)
+            dst[y * lw + x] = src[py * w + px]
+    return out, lw, lh
+
+
 def write_png(path, w, h, rgb):
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)
@@ -75,7 +93,7 @@ def capture(s):
             line = line.strip().decode("ascii", "replace")
             if line.startswith("@SNAP begin"):
                 f = line.split()
-                head = (int(f[2]), int(f[3]), int(f[6]))
+                head = (int(f[2]), int(f[3]), int(f[6]), int(f[8]) if len(f) > 8 and f[7] == "rot" else 0)
                 parts.clear()
             elif line.startswith("@S ") and head:
                 try:
@@ -90,7 +108,7 @@ def capture(s):
                 return line
     if head is None or end is None:
         return "no complete screenshot within %d s (is the firmware running, and the port free?)" % TIMEOUT_S
-    w, h, size = head
+    w, h, size, rot = head
     data = bytearray()
     for off in sorted(parts):
         if off != len(data):
@@ -98,7 +116,7 @@ def capture(s):
         data += parts[off]
     if len(data) != size or zlib.adler32(bytes(data)) != end[1]:
         return "checksum mismatch (%d of %d bytes)" % (len(data), size)
-    return w, h, data
+    return w, h, rot, data
 
 
 def main():
@@ -110,7 +128,7 @@ def main():
 
     s = serial.Serial()
     s.port = port
-    s.baudrate = 115200
+    s.baudrate = int(sys.argv[3]) if len(sys.argv) > 3 else 115200
     s.timeout = 0.2
     s.dtr = False  # no reset
     s.rts = False
@@ -124,8 +142,11 @@ def main():
     s.close()
     if isinstance(r, str):
         return 1
-    w, h, data = r
-    write_png(out, w, h, rgb565_to_rgb(unpack(data, w * h)))
+    w, h, rot, data = r
+    raw = unpack(data, w * h)
+    if rot in (90, 270):
+        raw, w, h = unrotate(raw, w, h, rot)
+    write_png(out, w, h, rgb565_to_rgb(raw))
     print("Saved %s (%dx%d, %d bytes over the port in %.1f s)" % (out, w, h, len(data), time.time() - t0))
     return 0
 

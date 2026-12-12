@@ -115,7 +115,9 @@ void hmi_screenshot_print(void)
         printf("Warning: cache sync failed (%s); parts of the picture may be old.\n", esp_err_to_name(sync));
     }
 
-    printf("@SNAP begin %d %d rgb565 packbits %u\n", BOARD_LCD_H_RES, BOARD_LCD_V_RES, (unsigned)len);
+    /* The frame buffer as the panel is wired; "rot" tells tools/screenshot.py how LVGL turned it. */
+    printf("@SNAP begin %d %d rgb565 packbits %u rot %d\n", BOARD_LCD_H_RES, BOARD_LCD_V_RES, (unsigned)len,
+           BOARD_LCD_ROTATION);
     char line[LINE_BYTES / 3 * 4 + 1];
     for (size_t off = 0; off < len; off += LINE_BYTES) {
         base64(buf + off, len - off < LINE_BYTES ? len - off : LINE_BYTES, line);

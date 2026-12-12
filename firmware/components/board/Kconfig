@@ -1,7 +1,23 @@
-menu "Board: Guition JC1060P470C_I_W_Y"
+menu "Board"
+
+    choice BOARD_MODEL
+        prompt "Board"
+        default BOARD_GUITION_JC1060
+        help
+            The board the firmware runs on. Each one has its own pin map (board_pins.h), display,
+            touch and backlight (board_display.c / board_display_ws101.c). The EtherCAT, Wi-Fi
+            and I2C pins are the same on both. A board is usually picked with -D BOARD=<name>
+            (apps/<app>/CMakeLists.txt, firmware/boards/<name>.defaults), not here.
+
+        config BOARD_GUITION_JC1060
+            bool "Guition JC1060P470C_I_W_Y (7\" 1024x600, JD9165)"
+        config BOARD_WAVESHARE_P4_DEVKIT_101
+            bool "Waveshare ESP32-P4-Module-DEV-KIT + 10.1-DSI-TOUCH-A (800x1280, JD9365)"
+    endchoice
 
     choice BOARD_LCD_PANEL
         prompt "Default LCD panel variant"
+        depends on BOARD_GUITION_JC1060
         default BOARD_LCD_PANEL_NEW
         help
             The board ships with one of two glass panels behind the same JD9165 driver IC.
@@ -21,9 +37,29 @@ menu "Board: Guition JC1060P470C_I_W_Y"
     config BOARD_LCD_DSI_LANE_MBPS
         int "MIPI-DSI lane bit rate (Mbps)"
         range 500 1500
+        default 1500 if BOARD_WAVESHARE_P4_DEVKIT_101
         default 750
         help
-            Every vendor source uses 750 Mbps except the xiaozhi "new" board (550).
+            Guition: every vendor source uses 750 Mbps except the xiaozhi "new" board (550).
             Its README suggests trying 550, 750 or 900 if the screen stays dark.
+            Waveshare 10.1-DSI-TOUCH-A: 1500 is the default of Waveshare's esp32_p4_nano BSP
+            (Kconfig BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS; it suggests 840 ... 1500), the panel
+            driver's own macro uses 1200.
+
+    choice BOARD_LCD_ROTATION
+        prompt "Screen rotation (portrait panel shown landscape)"
+        depends on BOARD_WAVESHARE_P4_DEVKIT_101
+        default BOARD_LCD_ROTATION_90
+        help
+            The 10.1-DSI-TOUCH-A is an 800x1280 portrait panel; the HMI is laid out for
+            landscape (1280x800). The picture is turned in the flush (PPA with
+            CONFIG_LVGL_PORT_ENABLE_PPA); touch follows LVGL's display rotation. Pick the one
+            that puts the panel's connector where the enclosure needs it.
+
+        config BOARD_LCD_ROTATION_90
+            bool "90 degrees"
+        config BOARD_LCD_ROTATION_270
+            bool "270 degrees"
+    endchoice
 
 endmenu

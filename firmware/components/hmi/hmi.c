@@ -93,7 +93,7 @@ esp_err_t hmi_start(const hmi_config_t *cfg)
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = lcd.io,
         .panel_handle = lcd.panel,
-        .buffer_size = BOARD_LCD_H_RES * DRAW_BUF_LINES,
+        .buffer_size = BOARD_UI_H_RES * DRAW_BUF_LINES, /* whole lines of the HMI as laid out */
         .double_buffer = false,
         .hres = BOARD_LCD_H_RES,
         .vres = BOARD_LCD_V_RES,
@@ -102,13 +102,19 @@ esp_err_t hmi_start(const hmi_config_t *cfg)
         .flags = {
             .buff_dma = true,
             .buff_spiram = false,
-            .sw_rotate = false,
+            .sw_rotate = BOARD_LCD_ROTATION != 0, /* PPA with CONFIG_LVGL_PORT_ENABLE_PPA */
             .swap_bytes = false,
         },
     };
     const lvgl_port_display_dsi_cfg_t dsi_cfg = {.flags = {.avoid_tearing = false}};
     lv_display_t *disp = lvgl_port_add_disp_dsi(&disp_cfg, &dsi_cfg);
     ESP_RETURN_ON_FALSE(disp, ESP_FAIL, TAG, "LVGL display");
+#if BOARD_LCD_ROTATION != 0
+    /* A portrait panel shown landscape (board_lcd_res.h); LVGL turns the touch points with it. */
+    lvgl_port_lock(0);
+    lv_display_set_rotation(disp, BOARD_LCD_ROTATION == 90 ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270);
+    lvgl_port_unlock();
+#endif
 
     esp_lcd_touch_handle_t touch = NULL;
     lv_indev_t *indev = NULL;

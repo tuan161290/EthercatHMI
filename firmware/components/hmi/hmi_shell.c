@@ -358,7 +358,7 @@ static void live_create(lv_obj_t *bar)
 static void title_bar_create(lv_obj_t *scr)
 {
     lv_obj_t *bar = hmi_box(scr, LV_FLEX_FLOW_ROW, 12);
-    lv_obj_set_size(bar, BOARD_LCD_H_RES, HMI_TITLE_H);
+    lv_obj_set_size(bar, BOARD_UI_H_RES, HMI_TITLE_H);
     lv_obj_set_style_pad_left(bar, 30, 0);
     lv_obj_set_style_pad_right(bar, 12, 0);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -459,7 +459,7 @@ static void rail_create(lv_obj_t *scr)
 {
     lv_obj_t *rail = hmi_box(scr, LV_FLEX_FLOW_COLUMN, 4);
     lv_obj_set_pos(rail, 0, HMI_TITLE_H);
-    lv_obj_set_size(rail, HMI_RAIL_W, BOARD_LCD_V_RES - HMI_TITLE_H);
+    lv_obj_set_size(rail, HMI_RAIL_W, BOARD_UI_V_RES - HMI_TITLE_H);
     /* Level with the cards of the page: first item with their top edge (page padding 10 + header 44
      * + gap 12), Settings with their bottom edge (user, 2026-12-04). */
     lv_obj_set_style_pad_top(rail, 10 + 44 + 12, 0);
@@ -620,7 +620,7 @@ void hmi_shell_create(void)
     /* Page area: only a padding box on the background. */
     s_page_area = hmi_box(scr, LV_FLEX_FLOW_COLUMN, 12);
     lv_obj_set_pos(s_page_area, HMI_RAIL_W, HMI_TITLE_H);
-    lv_obj_set_size(s_page_area, BOARD_LCD_H_RES - HMI_RAIL_W, BOARD_LCD_V_RES - HMI_TITLE_H);
+    lv_obj_set_size(s_page_area, BOARD_UI_H_RES - HMI_RAIL_W, BOARD_UI_V_RES - HMI_TITLE_H);
     lv_obj_set_style_pad_top(s_page_area, 10, 0);
     lv_obj_set_style_pad_right(s_page_area, 16, 0);
     lv_obj_set_style_pad_bottom(s_page_area, 14, 0);

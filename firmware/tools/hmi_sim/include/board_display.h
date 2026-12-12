@@ -1,8 +1,7 @@
 /* HMI simulator: board_display.h without the ESP LCD driver types. */
 #pragma once
 #include "esp_err.h"
-#define BOARD_LCD_H_RES 1024
-#define BOARD_LCD_V_RES 600
+#include "board_lcd_res.h" /* the real one: screen size of the board the firmware build is for */
 typedef enum {
     BOARD_LCD_PANEL_NEW = 1,
     BOARD_LCD_PANEL_OLD = 2,

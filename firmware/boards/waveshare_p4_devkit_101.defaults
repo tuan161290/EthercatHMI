@@ -1,0 +1,16 @@
+# Waveshare ESP32-P4-Module-DEV-KIT (SKU 30560) + 10.1-DSI-TOUCH-A, applied after firmware/sdkconfig.defaults
+# and the app's own defaults when the build is configured with -D BOARD=waveshare_p4_devkit_101
+# (apps/<app>/CMakeLists.txt). docs/BOARD_WAVESHARE.md.
+CONFIG_BOARD_WAVESHARE_P4_DEVKIT_101=y
+
+# The Type-C port for flashing goes through a CH343P USB-UART bridge (schematic
+# ESP32-P4-Module-DEV-KIT.pdf, read 2026-12-12) to UART0 (GPIO37/38, docs.waveshare.com pin table),
+# not to the P4's USB-Serial-JTAG: log and console on UART0.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG is not set
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# The portrait panel is shown landscape: esp_lvgl_port turns each flushed area with the PPA instead of
+# the CPU (esp_lvgl_port Kconfig LVGL_PORT_ENABLE_PPA).
+CONFIG_LVGL_PORT_ENABLE_PPA=y
