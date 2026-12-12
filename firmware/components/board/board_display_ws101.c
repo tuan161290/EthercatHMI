@@ -358,7 +358,7 @@ esp_err_t board_lcd_init(board_lcd_panel_t panel, board_lcd_t *out)
         .dpi_clock_freq_mhz = 80,
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565,
-        .num_fbs = 1,
+        .num_fbs = BOARD_LCD_FBS,
         .video_timing = {
             .h_size = BOARD_LCD_H_RES,
             .v_size = BOARD_LCD_V_RES,

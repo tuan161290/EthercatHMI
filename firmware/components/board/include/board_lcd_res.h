@@ -19,11 +19,13 @@
 #define BOARD_LCD_ROTATION 90
 #endif
 #define BOARD_NAME "Waveshare P4 DEV-KIT 10.1\""
+#define BOARD_LCD_FBS 2 /* DPI frame buffers: the HMI draws into the hidden one (hmi_present.c) */
 #else
 #define BOARD_LCD_H_RES 1024
 #define BOARD_LCD_V_RES 600
 #define BOARD_LCD_ROTATION 0
 #define BOARD_NAME "Guition JC1060 7\""
+#define BOARD_LCD_FBS 1
 #endif
 
 #if BOARD_LCD_ROTATION == 90 || BOARD_LCD_ROTATION == 270

@@ -46,7 +46,7 @@ W, H = screen_size()
 
 # Firmware HMI files that need the real board (display start, frame buffer, touch log, PSRAM heap):
 # sim_main.c and sim_fake.c stand in for what the pages use from them.
-HMI_SKIP = {"hmi.c", "hmi_cpu.c", "hmi_screenshot.c", "hmi_touchlog.c", "hmi_lv_mem.c"}
+HMI_SKIP = {"hmi.c", "hmi_cpu.c", "hmi_screenshot.c", "hmi_touchlog.c", "hmi_lv_mem.c", "hmi_present.c"}
 
 # Machine code that runs unchanged in the simulator (catalog, topology rules, parameters, alarms).
 REAL = ["ecat/ecat_catalog.c", "ecat/ecat_catalog_gen.c", "ecat/ecat_topology.c", "machine/machine_params.c",

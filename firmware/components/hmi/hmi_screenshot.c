@@ -95,7 +95,13 @@ static void base64(const uint8_t *in, size_t n, char *out)
 void hmi_screenshot_print(void)
 {
     void *fb = NULL;
-    if (s_panel == NULL || esp_lcd_dpi_panel_get_frame_buffer(s_panel, 1, &fb) != ESP_OK || fb == NULL) {
+    lvgl_port_lock(0);
+    fb = hmi_present_front(); /* two frame buffers: the one on the screen */
+    lvgl_port_unlock();
+    if (fb == NULL && s_panel != NULL && esp_lcd_dpi_panel_get_frame_buffer(s_panel, 1, &fb) != ESP_OK) {
+        fb = NULL;
+    }
+    if (fb == NULL) {
         printf("No frame buffer (display not started).\n");
         return;
     }

@@ -44,7 +44,12 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
   - DPI 80 MHz với thông số thời gian của `JD9365_800_1280_PANEL_60HZ_DPI_CONFIG`.
   - Bảng lệnh khởi tạo chép từ nhánh `#else` của WS-JD (dòng 1231–1454), tức bảng driver dùng cho màn 10.1-A.
   - Không dùng component của Waveshare: driver đó tự mở I2C_NUM_1 bằng API I2C cũ, sẽ đụng với bus I2C mình dùng cho cảm ứng.
-- **Xoay ngang:** LVGL xoay 90° (Kconfig `BOARD_LCD_ROTATION`: 90 hoặc 270). `esp_lvgl_port` xoay từng vùng vẽ bằng PPA (`CONFIG_LVGL_PORT_ENABLE_PPA`). Toạ độ cảm ứng được LVGL xoay theo.
+- **Xoay ngang và chống xé hình** (`components/hmi/hmi_present.c`, 2026-12-12): LVGL xoay 90° (Kconfig `BOARD_LCD_ROTATION`: 90 hoặc 270), toạ độ cảm ứng được LVGL xoay theo. Màn có **hai khung hình** (DPI `num_fbs = 2`).
+  - PPA (phần cứng) xoay từng dải vẽ và ghi thẳng vào khung đang ẩn.
+  - Vẽ xong một lượt thì đổi khung lúc màn quét lại, rồi PPA chép các vùng vừa đổi sang khung kia.
+  - CPU không đụng vào khung hình.
+  - Lý do: với một khung, lớp tối của hộp thoại hiện dần từ trên xuống (người dùng báo 2026-12-12), vì vẽ lại toàn màn mất 110–170 ms (`bench`).
+  - Đo trên board sau khi đổi: mỗi lần vẽ chậm hơn 15–30 ms (chờ đổi khung); RAM trong trống lúc "HMI up" 391 KB, trước là 268 KB (bỏ bộ đệm xoay của `esp_lvgl_port`); thêm 2 MB PSRAM cho khung thứ hai.
 - **Đèn nền:** ghi thanh ghi 0x96, tắt cho đến khi có khung hình đầu tiên.
 - **Cảm ứng:** driver GT911, thử địa chỉ 0x5D rồi 0x14.
 - **Chip v3.x:** file defaults của board tắt `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` và chọn 400 MHz. Bootloader v3 với log INFO dài 0x61C0 byte, không vừa 0x6000 trước bảng phân vùng ở 0x8000, nên board này để log bootloader ở mức WARN.

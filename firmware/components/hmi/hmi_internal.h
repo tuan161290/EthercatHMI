@@ -436,6 +436,12 @@ esp_err_t hmi_display_light(void);
 /** Frame buffer of `panel` for the console command 'screenshot' (hmi_screenshot.c). */
 void hmi_screenshot_init(esp_lcd_panel_handle_t panel);
 
+/** Rotated panel (BOARD_LCD_ROTATION != 0): LVGL display with two frame buffers and PPA rotation,
+ * tear-free (hmi_present.c). Needs the DPI panel made with num_fbs = 2. LVGL lock held. */
+lv_display_t *hmi_present_create(esp_lcd_panel_handle_t panel);
+/** The frame buffer on the screen with hmi_present_create(), else NULL. LVGL lock held. */
+void *hmi_present_front(void);
+
 /** Start measuring CPU load and frames of `disp` (hmi_cpu.c); LVGL lock held. */
 void hmi_cpu_start(lv_display_t *disp);
 
