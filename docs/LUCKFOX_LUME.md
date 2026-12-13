@@ -39,7 +39,7 @@ Mọi thứ chạy trong một tiến trình Linux, giống cách chia việc tr
 | CPU load từ FreeRTOS | `/proc/stat` (core 0 = trung bình CPU 0-2, core 1 = CPU 3) | `hmi/hmi_lume.c` |
 
 - HMI bố trí ảnh ngang **1280x720** (`BOARD_UI_*`, nhánh `CONFIG_BOARD_LUCKFOX_LUME` trong `firmware/components/board/include/board_lcd_res.h`). Tấm màn 720x1280 dọc được xoay ở bước hiển thị, không phải trong LVGL, nên `hmi_display.c` (cân màu) và lệnh `screenshot` chạy nguyên như trên ESP.
-- Hướng xoay mặc định 90° (giống `luckfox_lvgl_demo 0 1`). **Chưa kiểm** chiều nào là đúng và trục cảm ứng: nếu ảnh ngược thì đặt `EHMI_ROTATION=270` trong `/opt/ehmi/ehmi.env`, không cần build lại.
+- Hướng xoay mặc định 270° (2026-12-13): 90° (giống `luckfox_lvgl_demo 0 1`) cho ảnh ngược 180° trên board của người dùng; 270° khớp với `fbcon=rotate:3` của kernel. Cảm ứng xoay theo cùng giá trị. Đổi không cần build lại bằng `EHMI_ROTATION` trong `/opt/ehmi/ehmi.env`.
 - Xoay bằng CPU: mỗi khung hình chỉ vẽ lại vùng thay đổi (và vùng của khung trước, trang ẩn còn thiếu). Session 2026-12-12 thấy LVGL 8 xoay bằng CPU và chép cả khung 3,6 MB thì giật, còn G2D thì mượt. Nếu CPU không đủ thì bước sau là G2D (`/dev/g2d`, `G2D_ROTATE`, như bản demo dựng ngày 2026-12-12, ghi chú build ở `/mnt/LEXAR/lume-build/backup/lvdemo_g2d_BUILD.txt` trên NAS).
 - SOEM: `luckfox/soem/` là `osal/linux` và `oshw/linux` của SOEM upstream, đúng commit trong `firmware/components/soem/SOEM_UPSTREAM.md`. `nicdrv.c` có 4 dòng `LUME-PORT PATCH`: lấy tên cổng từ `soem_esp_attach()` (app_core gọi `ecx_init(&ctx, "eth0")`) và đếm khung. `port/ec_config.c` (bản vá R1EC) và `pdo_layout.c` dùng chung, CMake chép sang thư mục build để không lẫn `oshw.h`/`nicdrv.h` của ESP.
 
@@ -75,7 +75,7 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 
 - Chương trình: `/opt/ehmi/ehmi`; dữ liệu: `/opt/ehmi/data/`; log: `/var/log/ehmi.log` (bản trước: `.1`).
 - `/etc/init.d/S90ehmi` khởi động lúc boot: bỏ địa chỉ IP và DHCP trên `eth1`, nhả fbcon, chạy `ehmi` nền. `deploy` tắt `S71lvgl_launcher` (chmod -x) vì demo LVGL cũng vẽ lên `/dev/fb0`. `lume.ps1 deploy -Restore` trả lại như cũ.
-- Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (90), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
+- Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
 - Nối dây: `eth0` vào mạng LAN (SSH, deploy, NTP), `eth1` vào cổng IN của slave EtherCAT đầu tiên. **Chưa kiểm** cổng RJ45 nào trên board là `eth0`/`eth1`.
 

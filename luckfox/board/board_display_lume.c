@@ -18,8 +18,8 @@
  * Touch: the evdev device of the panel's touch controller (gt9xx vendor driver) reports panel
  * coordinates; they are turned back the same way.
  *
- * Not yet run on the board: the rotation direction (90 vs 270) and the touch axes need a check on the
- * screen; EHMI_ROTATION changes the turn without a rebuild.
+ * On the board (2026-12-13): 270 is right side up (90 was upside down) and taps land on the widget
+ * under the finger; EHMI_ROTATION changes the turn without a rebuild.
  */
 
 #define _GNU_SOURCE

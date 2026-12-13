@@ -22,9 +22,10 @@
 /* Display: sunxi DRM's fbdev emulation, 32 bpp, two pages (yres_virtual = 2 x yres). */
 #define LUME_FBDEV "/dev/fb0"
 /* Clockwise turn from the HMI's landscape picture to the panel as wired. The 9-DSI-TOUCH-B is
- * 720x1280 portrait; 90 matches 'luckfox_lvgl_demo 0 1' (LVGL ROT_90), the landscape set on the
- * board on 2026-12-12. Env EHMI_ROTATION (0, 90, 180, 270). */
-#define LUME_PANEL_ROTATION 90
+ * 720x1280 portrait. 90 (as 'luckfox_lvgl_demo 0 1') showed the HMI upside down on the user's board
+ * (2026-12-13); 270 is right side up and matches the kernel's 'fbcon=rotate:3'. Touch follows the
+ * same value. Env EHMI_ROTATION (0, 90, 180, 270). */
+#define LUME_PANEL_ROTATION 270
 /* The HMI's size (BOARD_UI_*) after the turn above: 1280x720 for the 9-DSI-TOUCH-B. */
 #define LUME_UI_H_RES 1280
 #define LUME_UI_V_RES 720

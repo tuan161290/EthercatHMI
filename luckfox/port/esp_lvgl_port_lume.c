@@ -13,6 +13,7 @@
 #include <string.h>
 #include <time.h>
 #include "board_display_lume.h"
+#include "board_lcd_res.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"

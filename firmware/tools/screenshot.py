@@ -1,6 +1,10 @@
 """Save what the HMI screen shows as a PNG, over the USB console (firmware command 'screenshot').
 
     python tools/screenshot.py COM3 [out.png] [baud]
+    python tools/screenshot.py <saved console output> [out.png]
+
+The second form decodes the last screenshot found in a file, for boards whose console is not a
+serial port (Luckfox Lume: 'ehmi-cmd screenshot' writes it into /var/log/ehmi.log).
 
 The baud rate matters only on a board whose console is a UART (Waveshare P4 DEV-KIT: CH343P,
 CONFIG_ESP_CONSOLE_UART_BAUDRATE); the USB-Serial-JTAG console of the Guition board ignores it.
@@ -10,14 +14,37 @@ The board keeps running: the port is opened without touching the reset lines. Ne
 (it is in the ESP-IDF Python environment). Format: components/hmi/hmi_screenshot.c.
 """
 import base64
+import os
 import struct
 import sys
 import time
 import zlib
 
-import serial
+try:
+    import serial
+except ImportError:  # enough for the saved-output form
+    serial = None
 
 TIMEOUT_S = 60
+
+
+class SavedOutput:
+    """Console output saved in a file, read like the serial port; empty reads end capture()."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def reset_input_buffer(self):
+        pass
+
+    def write(self, _):
+        pass
+
+    def read(self, n):
+        if not self.data:
+            raise EOFError
+        part, self.data = self.data[:n], self.data[n:]
+        return part
 
 
 def unpack(data, n_pixels):
@@ -126,20 +153,33 @@ def main():
     port = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else time.strftime("screenshot_%Y%m%d_%H%M%S.png")
 
-    s = serial.Serial()
-    s.port = port
-    s.baudrate = int(sys.argv[3]) if len(sys.argv) > 3 else 115200
-    s.timeout = 0.2
-    s.dtr = False  # no reset
-    s.rts = False
-    s.open()
     t0 = time.time()
-    for attempt in range(4):
-        r = capture(s)
-        if not isinstance(r, str):
-            break
-        print("attempt %d: %s" % (attempt + 1, r))
-    s.close()
+    if os.path.isfile(port):
+        with open(port, "rb") as f:
+            try:
+                r = capture(SavedOutput(f.read()))
+            except EOFError:
+                r = "no complete screenshot in %s" % port
+        if isinstance(r, str):
+            print(r)
+            return 1
+    else:
+        if serial is None:
+            print("pyserial is missing")
+            return 1
+        s = serial.Serial()
+        s.port = port
+        s.baudrate = int(sys.argv[3]) if len(sys.argv) > 3 else 115200
+        s.timeout = 0.2
+        s.dtr = False  # no reset
+        s.rts = False
+        s.open()
+        for attempt in range(4):
+            r = capture(s)
+            if not isinstance(r, str):
+                break
+            print("attempt %d: %s" % (attempt + 1, r))
+        s.close()
     if isinstance(r, str):
         return 1
     w, h, rot, data = r

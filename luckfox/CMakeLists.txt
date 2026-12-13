@@ -54,7 +54,7 @@ set(INC
 
 add_compile_definitions(
     LV_CONF_KCONFIG_EXTERNAL_INCLUDE=<sdkconfig.h>
-    _GNU_SOURCE
+    _GNU_SOURCE=    # empty, as the files that #define it themselves (no redefinition warning)
     EHMI_VERSION="${EHMI_VERSION}"
 )
 # Same warnings as the ESP build tolerates; none are errors.

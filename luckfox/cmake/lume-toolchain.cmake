@@ -10,6 +10,8 @@ endif()
 if(NOT LUME_CROSS)
     message(FATAL_ERROR "Set LUME_CROSS to the SDK compiler prefix (…/bin/arm-…-linux-gnueabihf-)")
 endif()
+# try_compile() projects read this file again: hand the two variables down to them
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES LUME_CROSS LUME_SYSROOT)
 set(CMAKE_C_COMPILER "${LUME_CROSS}gcc")
 set(CMAKE_ASM_COMPILER "${LUME_CROSS}gcc")
 set(CMAKE_AR "${LUME_CROSS}ar" CACHE FILEPATH "")

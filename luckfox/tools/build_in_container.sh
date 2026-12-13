@@ -27,6 +27,7 @@ fi
 if [ -z "${LUME_SYSROOT:-}" ]; then
     LUME_SYSROOT=$("${LUME_CROSS}gcc" -print-sysroot 2>/dev/null || true)
 fi
+export LUME_CROSS LUME_SYSROOT
 echo "compiler: ${LUME_CROSS}gcc ($("${LUME_CROSS}gcc" -dumpversion)), sysroot: ${LUME_SYSROOT:-default}"
 
 if ! command -v cmake >/dev/null; then
@@ -40,6 +41,10 @@ command -v ninja >/dev/null || GEN="Unix Makefiles"
 cmake -S "$SRC/luckfox" -B "$BUILD" -G "$GEN" \
       -DCMAKE_TOOLCHAIN_FILE="$SRC/luckfox/cmake/lume-toolchain.cmake" \
       -DLUME_CROSS="$LUME_CROSS" -DLUME_SYSROOT="$LUME_SYSROOT" -DLVGL_DIR="$LVGL_DIR"
-cmake --build "$BUILD" -j"$(nproc)"
+if ! cmake --build "$BUILD" -j"$(nproc)"; then
+    # again without -j and keep going, so the log lists every file that fails
+    cmake --build "$BUILD" -- -k 2>&1 | grep -E 'error|warning: implicit' >&2 || true
+    exit 1
+fi
 "${LUME_CROSS}strip" -o "$BUILD/ehmi.stripped" "$BUILD/ehmi"
 ls -l "$BUILD/ehmi" "$BUILD/ehmi.stripped"
