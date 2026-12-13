@@ -468,7 +468,12 @@ bool hmi_bus_status_read(hmi_bus_status_t *out)
 
 bool hmi_cpu_get(hmi_cpu_t *out)
 {
-    *out = (hmi_cpu_t){.load = {23, 41}, .fps = 60};
+#if CONFIG_BOARD_LUCKFOX_LUME
+    *out = (hmi_cpu_t){.load = {9, 41}, .fps = 60, .ncpu = 4, .cpu = {12, 5, 9, 41}, .cop = HMI_COP_RUNNING,
+                       .cop_name = "E907"};
+#else
+    *out = (hmi_cpu_t){.load = {23, 41}, .fps = 60, .ncpu = 2, .cpu = {23, 41}};
+#endif
     return true;
 }
 

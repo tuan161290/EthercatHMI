@@ -80,8 +80,20 @@ static int cmd_cpu(int argc, char **argv)
             printf("No measurement yet\n");
             return 1;
         }
-        printf("CPU core 0 %3u %%, core 1 %3u %%; LVGL %2u frames/s (0 = nothing changed on the screen)\n",
-               c.load[0], c.load[1], c.fps);
+        if (c.ncpu > 2) {
+            printf("CPU");
+            for (int k = 0; k < c.ncpu && k < HMI_CPU_MAX; k++) {
+                printf(" %d:%3u %%", k, c.cpu[k]);
+            }
+            if (c.cop != HMI_COP_NONE) {
+                printf("; %s %s", c.cop_name,
+                       c.cop == HMI_COP_RUNNING ? "running" : c.cop == HMI_COP_CRASHED ? "crashed" : "off");
+            }
+            printf("; LVGL %2u frames/s\n", c.fps);
+        } else {
+            printf("CPU core 0 %3u %%, core 1 %3u %%; LVGL %2u frames/s (0 = nothing changed on the screen)\n",
+                   c.load[0], c.load[1], c.fps);
+        }
     }
     return 0;
 }

@@ -17,6 +17,7 @@
  */
 
 #include <stdatomic.h>
+#include <string.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -107,9 +108,13 @@ bool hmi_cpu_get(hmi_cpu_t *out)
     if (!(r & 1u << 31)) {
         return false;
     }
+    memset(out, 0, sizeof(*out));
     out->load[0] = r & 0xFF;
     out->load[1] = r >> 8 & 0xFF;
     out->fps = r >> 16 & 0x7FFF;
+    out->ncpu = 2;
+    out->cpu[0] = out->load[0];
+    out->cpu[1] = out->load[1];
     return true;
 }
 

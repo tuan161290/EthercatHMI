@@ -63,7 +63,7 @@ static nav_item_t s_nav[HMI_PAGE_COUNT];
 static lv_obj_t *s_badge, *s_badge_label; /* alarm count on the Alarms item */
 static lv_obj_t *s_page_area;
 static hmi_page_t s_page = HMI_PAGE_COUNT;
-static chip_t s_mode_chip, s_state_chip, s_bus_chip, s_cpu_chip;
+static chip_t s_mode_chip, s_state_chip, s_bus_chip, s_cpu_chip, s_cop_chip;
 static lv_obj_t *s_time, *s_date;
 static bool s_auto, s_running;
 static lv_obj_t *s_name, *s_user_name;             /* hidden with a machine: no room */
@@ -201,23 +201,42 @@ static void update_bus_chip(void)
     dot_color(s_bus_chip.icon, dot);
 }
 
-/* Load of core 0 (HMI, Wi-Fi, SOEM mailbox) and core 1 (EtherCAT cycle) over the last second. */
+/* Load of every CPU over the last second: core 0 (HMI, Wi-Fi, SOEM mailbox) and core 1 (EtherCAT
+ * cycle) on the ESP32-P4, CPU 0-3 on the Luckfox Lume (CPU 3 runs EtherCAT). A second chip shows the
+ * Lume's real-time coprocessor (E907) when the board has one. */
 static void update_cpu_chip(void)
 {
     hmi_cpu_t cpu;
-    char text[32];
+    char text[48];
     uint32_t dot = HMI_RING;
-    if (!hmi_cpu_get(&cpu)) {
+    const bool ok = hmi_cpu_get(&cpu);
+    if (!ok) {
         snprintf(text, sizeof(text), "CPU \xE2\x80\x94");
     } else {
-        snprintf(text, sizeof(text), "CPU %u \xC2\xB7 %u %%", cpu.load[0], cpu.load[1]);
-        const unsigned worst = cpu.load[0] > cpu.load[1] ? cpu.load[0] : cpu.load[1];
+        int n = snprintf(text, sizeof(text), "CPU");
+        unsigned worst = 0;
+        for (int i = 0; i < cpu.ncpu && i < HMI_CPU_MAX && n < (int)sizeof(text); i++) {
+            n += snprintf(text + n, sizeof(text) - (size_t)n, i ? " \xC2\xB7 %u" : " %u", cpu.cpu[i]);
+            worst = cpu.cpu[i] > worst ? cpu.cpu[i] : worst;
+        }
+        if (n < (int)sizeof(text)) {
+            snprintf(text + n, sizeof(text) - (size_t)n, " %%");
+        }
         dot = worst >= CPU_CRITICAL_PCT ? HMI_CRITICAL : worst >= CPU_CAUTION_PCT ? HMI_CAUTION : HMI_SUCCESS;
     }
-    if (strcmp(lv_label_get_text(s_cpu_chip.label), text) != 0) {
-        lv_label_set_text(s_cpu_chip.label, text);
-    }
+    hmi_set_text(s_cpu_chip.label, text);
     dot_color(s_cpu_chip.icon, dot);
+
+    const hmi_cop_state_t cop = ok ? cpu.cop : HMI_COP_NONE;
+    hmi_show(s_cop_chip.obj, cop != HMI_COP_NONE);
+    if (cop != HMI_COP_NONE) {
+        snprintf(text, sizeof(text), "%s %s", cpu.cop_name,
+                 cop == HMI_COP_RUNNING ? "running" : cop == HMI_COP_CRASHED ? "crashed" : "off");
+        hmi_set_text(s_cop_chip.label, text);
+        dot_color(s_cop_chip.icon, cop == HMI_COP_RUNNING   ? HMI_SUCCESS
+                                   : cop == HMI_COP_CRASHED ? HMI_CRITICAL
+                                                            : HMI_RING);
+    }
 }
 
 static void update_clock(void)
@@ -381,6 +400,8 @@ static void title_bar_create(lv_obj_t *scr)
     chip_create(&s_state_chip, chips, false);
     chip_create(&s_bus_chip, chips, false);
     chip_create(&s_cpu_chip, chips, false);
+    chip_create(&s_cop_chip, chips, false);
+    hmi_show(s_cop_chip.obj, false);
 
     lv_obj_t *clock = hmi_box(bar, LV_FLEX_FLOW_COLUMN, 0);
     lv_obj_set_flex_align(clock, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);

@@ -113,10 +113,25 @@ void hmi_screen_wake(void);
  */
 bool hmi_open_page(const char *name);
 
-/** CPU load and LVGL frame rate over the last second (hmi_cpu.c). */
+#define HMI_CPU_MAX 4
+
+/** State of a real-time coprocessor next to the CPUs (the Luckfox Lume's RISC-V E907). */
+typedef enum {
+    HMI_COP_NONE = 0, /*!< the board has none (ESP32-P4) */
+    HMI_COP_OFF,      /*!< present, not running (remoteproc "offline") */
+    HMI_COP_RUNNING,
+    HMI_COP_CRASHED,
+} hmi_cop_state_t;
+
+/** CPU load and LVGL frame rate over the last second (hmi_cpu.c; luckfox/hmi/hmi_lume.c). */
 typedef struct {
-    uint8_t load[2]; /*!< Busy share of core 0 and core 1, % (time outside the idle task) */
+    uint8_t load[2]; /*!< Busy share of core 0 and core 1, % (time outside the idle task). On the
+                          Lume: the mean of the other CPUs and the EtherCAT CPU */
     uint16_t fps;    /*!< Frames LVGL rendered; 0 while nothing on the screen changes */
+    uint8_t ncpu;    /*!< CPUs in cpu[]: 2 on the ESP32-P4, 4 on the Lume */
+    uint8_t cpu[HMI_CPU_MAX]; /*!< Busy share of each CPU, % */
+    hmi_cop_state_t cop;      /*!< coprocessor state, HMI_COP_NONE without one */
+    char cop_name[8];         /*!< "E907" */
 } hmi_cpu_t;
 
 /** @return false until the first second after hmi_start() has been measured. Any task. */
