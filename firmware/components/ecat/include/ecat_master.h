@@ -86,8 +86,9 @@ typedef struct {
      *  ecat task before ecx_init(). */
     void (*net_start)(void);
     bool (*link_is_up)(void);
-    /** Optional: the first cycle deadline at or after `t_us` (esp_timer_get_time() base) that the
-     *  target can wake up for precisely. NULL: `t_us` itself. */
+    /** Optional: the cycle deadline nearest to `t_us` (esp_timer_get_time() base) that the target
+     *  can wake up for precisely; called for every deadline, so the cycle may follow a timer of the
+     *  target's own (the E907's tick). NULL: `t_us` itself. */
     int64_t (*align_deadline)(int64_t t_us);
     /** Optional: every monitor period, from ecat_mon. */
     void (*on_status)(const ecat_master_status_t *st);

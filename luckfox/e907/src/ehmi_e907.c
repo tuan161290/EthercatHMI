@@ -5,8 +5,12 @@
  * "open" file of /sys/class/rpmsg/rpmsg_ctrl-e907_rproc@1a00000, then read and
  * write /dev/rpmsgN).
  *
- * Stage 2: SOEM runs here on GMAC1 (Linux eth1; luckfox/e907/soem): "scan"
- * (ecx_init + ecx_config_init, the slave list), "brd" (one broadcast read:
+ * Stage 3: "master" starts the EtherCAT master of components/ecat (ecat_master.c,
+ * luckfox/e907/master): PHY, GMAC1, link, scan -> compare -> OP with the 1 ms cycle.
+ * Then "topo", "scan", "accept", "recheck", "forget yes", "stop", "selftest" and
+ * "status" go to it, and its log lines come out on the endpoint.
+ * Stage 2, before "master": SOEM alone on GMAC1 (Linux eth1; luckfox/e907/soem):
+ * "scan" (ecx_init + ecx_config_init, the slave list), "brd" (one broadcast read:
  * frame back or not, and the working counter), "stats".
  * Stage 1, still here: "run N" sends raw frames every 1 ms and measures the
  * round trip and the cycle (docs/LUCKFOX_LUME.md 5).
@@ -29,21 +33,18 @@
 #include <sunxi_hal_common.h>
 #include <hal_time.h>
 #include <hal_ethernet.h>
-#include <hal_gpio.h>
 #include <openamp/sunxi_helper/openamp.h>
 #include <openamp/sunxi_helper/rpmsg_master.h>
 
 #include "soem_e907.h"
 #include "ehmi_soem.h"
+#include "ehmi_master.h"
 
 #define EHMI_EPT_NAME     "ehmi"
-#define EHMI_TASK_PRIO    (configMAX_PRIORITIES - 2)   /* below the timer task only */
+#define EHMI_TASK_PRIO    (configMAX_PRIORITIES - 4)   /* below the EtherCAT cycle task (ehmi_master.c) */
 #define EHMI_TASK_STACK   (16 * 1024)  /* SOEM's configuration walks the SII on this stack */
 
 #define GMAC1_BASE        0x04510000u   /* for "regs" */
-/* PHY 2 reset, active low (board.dts mdio0 ethernet-phy@2 reset-gpios = PC8).
- * Linux's phy_detach() asserts it on ifdown; it is released from here. */
-#define GMAC1_PHY_RST     SUNXI_GPC(8)
 
 #define ETH_P_ECAT        0x88A4
 #define ECAT_CMD_BRD      0x07
@@ -76,6 +77,12 @@ void ehmi_out(const char *fmt, ...)
     printf("%s", buf);
     if (s_ept)
         openamp_rpmsg_send(s_ept, buf, (uint32_t)n);
+}
+
+void ehmi_send(const char *buf, int len)
+{
+    if (s_ept && len > 0)
+        openamp_rpmsg_send(s_ept, (void *)buf, (uint32_t)len);
 }
 
 /* ---- time ---- */
@@ -328,7 +335,12 @@ static void ehmi_task(void *arg)
     for (;;) {
         if (xQueueReceive(s_cmdq, &c, portMAX_DELAY) != pdTRUE)
             continue;
-        if (strncmp(c.text, "run", 3) == 0) {
+        if (ehmi_master_started() && ehmi_master_command(c.text)) {
+            continue;
+        }
+        if (strcmp(c.text, "master") == 0) {
+            ehmi_master_start();
+        } else if (strncmp(c.text, "run", 3) == 0) {
             uint32_t n = (uint32_t)strtoul(c.text + 3, NULL, 0);
             run_test(n ? n : 10000);
         } else if (strcmp(c.text, "init") == 0) {
@@ -363,12 +375,13 @@ static void ehmi_task(void *arg)
         } else if (strcmp(c.text, "speed 1000") == 0) {
             set_mac(c.text, DWMAC_SPEED_1000M, -1);
         } else if (strcmp(c.text, "phy on") == 0 || strcmp(c.text, "phy off") == 0) {
-            hal_gpio_set_data(GMAC1_PHY_RST, c.text[5] == 'n' ? 1 : 0);
+            soem_e907_phy_reset(c.text[5] != 'n');
             ehmi_out("phy2 reset %s (PC8 = %d)\n", c.text[5] == 'n' ? "released" : "asserted",
-                hal_gpio_get_data(GMAC1_PHY_RST));
+                soem_e907_phy_reset_level());
         } else {
-            ehmi_out("commands: info | scan | brd | stats | regs | phy on|off | init | speed 100|1000"
-                " | mlb on|off | run [cycles] | stop | down\n");
+            ehmi_out("commands: master (then topo | scan | accept | recheck | forget yes | stop | selftest | status)"
+                " | info | scan | brd | stats | regs | phy on|off | init | speed 100|1000 | mlb on|off"
+                " | run [cycles] | stop | down\n");
         }
     }
 }
@@ -376,5 +389,6 @@ static void ehmi_task(void *arg)
 void ehmi_e907_start(void)
 {
     s_cmdq = xQueueCreate(4, sizeof(ehmi_cmd_t));
+    e907_log_start();
     xTaskCreate(ehmi_task, "ehmi", EHMI_TASK_STACK / sizeof(StackType_t), NULL, EHMI_TASK_PRIO, NULL);
 }

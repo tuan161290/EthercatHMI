@@ -445,7 +445,7 @@ static void cyclic_loop(void)
             break;
         }
 
-        next += period;
+        next = align_deadline(next + period);
         now = esp_timer_get_time();
         if (now > next) {
             /* Missed at least one deadline: resynchronise instead of bursting. */

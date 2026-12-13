@@ -2,9 +2,14 @@
  * SOEM OSAL for the T153's E907 (FreeRTOS of the Lume SDK).
  *
  * Time comes from the 64-bit system counter (hal_get_count_value(), hal_get_count_freq() Hz, 24 MHz
- * on the T153), so microsecond timeouts work below the 1 ms FreeRTOS tick. The E907 runs the
- * EtherCAT loop alone, so sleeps shorter than two ticks spin; longer ones give the core to other
- * tasks for whole ticks first.
+ * on the T153), so microsecond timeouts work below the 1 ms FreeRTOS tick. esp_timer_get_time()
+ * of the shared code (components/ecat) is the same clock.
+ *
+ * Sleeping: the core gives itself to other tasks for whole ticks (vTaskDelay), then spins to the
+ * deadline. The EtherCAT cycle is as long as a tick, so its deadlines are put just after a tick
+ * (e907_align_deadline(), ecat_master_port_t.align_deadline): the cycle task then wakes on the tick
+ * and spins about 50 us per cycle. The tick's phase on the counter is learnt from the cycle task's
+ * wake-ups (below, at the grid), so it follows a drift between the tick timer and the counter.
  *
  * This software is dual-licensed under GPLv3 and a commercial
  * license. See the file SOEM/LICENSE.md distributed with this software for
@@ -29,6 +34,11 @@ static int64_t now_us(void)
    }
    const uint64_t c = hal_get_count_value();
    return (int64_t)((c / s_freq) * 1000000u + (c % s_freq) * 1000000u / s_freq);
+}
+
+int64_t esp_timer_get_time(void)
+{
+   return now_us();
 }
 
 static inline int64_t timespec_to_us(const ec_timet *ts)
@@ -70,14 +80,110 @@ boolean osal_timer_is_expired(osal_timert *self)
    return now_us() >= timespec_to_us(&self->stop_time);
 }
 
+#define TICK_US    (1000000 / configTICK_RATE_HZ)
+#define TICK_BIAS  50   /* grid points sit this much before the quickest wake-up after a tick */
+#define TICK_GUARD 70   /* deadlines sit this much after a grid point */
+#define LEARN_N    256  /* wake-ups per phase update */
+
+/*
+ * The grid: one point per tick, s_grid mod TICK_US, at or a little before the tick. vTaskDelay(k)
+ * wakes on the k-th tick from now, so sleep_until_us() picks k from the grid. A grid point that
+ * is early (before its tick) only makes a wake-up one tick early, which costs spinning; one that
+ * is late can make it one tick late, so the grid is kept TICK_BIAS early: it comes from the
+ * quickest of LEARN_N wake-ups of the cycle task (the highest priority, so the least delayed
+ * one), which drops wake-ups that something else delayed and follows a slow drift of the tick.
+ */
+static int64_t s_grid = -1;
+static TaskHandle_t s_learner;
+static int64_t s_min_off = TICK_US;
+static uint32_t s_nwake;
+
+static int64_t mod_tick(int64_t t)
+{
+   return (t % TICK_US + TICK_US) % TICK_US;
+}
+
+static int64_t floor_grid(int64_t t)
+{
+   return t - mod_tick(t - s_grid);
+}
+
+/* After vTaskDelay() returned to the cycle task. */
+static void learn_tick(int64_t woke)
+{
+   const int64_t off = mod_tick(woke - s_grid);
+   if (off < s_min_off)
+   {
+      s_min_off = off;
+   }
+   if (++s_nwake >= LEARN_N)
+   {
+      if (s_min_off < TICK_US / 2)
+      {
+         s_grid = mod_tick(s_grid + s_min_off - TICK_BIAS);
+      }
+      s_min_off = TICK_US;
+      s_nwake = 0;
+   }
+}
+
+/* Called by the cycle task for every deadline (ecat_master_port_t.align_deadline): the deadline
+ * nearest to t that sits TICK_GUARD after a grid point. The cycle thus follows the tick, which on
+ * the Lume runs about 30 ppm off the counter (measured 2026-12-13: deadlines kept on the counter
+ * drifted through the tick by 30 us a second). The first call learns the grid from 16 ticks. */
+int64_t e907_align_deadline(int64_t t)
+{
+   if (s_grid < 0)
+   {
+      int64_t min_off = TICK_US;
+      vTaskDelay(1);
+      const int64_t ref = now_us();
+      for (int i = 0; i < 16; i++)
+      {
+         vTaskDelay(1);
+         const int64_t off = mod_tick(now_us() - ref);
+         const int64_t d = off > TICK_US / 2 ? off - TICK_US : off; /* around 0 */
+         if (d < min_off)
+         {
+            min_off = d;
+         }
+      }
+      s_grid = mod_tick(ref + min_off - TICK_BIAS);
+      s_learner = xTaskGetCurrentTaskHandle();
+      if (t < now_us())
+      {
+         t = now_us() + TICK_US; /* learning took 17 ticks */
+      }
+   }
+   return floor_grid(t - TICK_GUARD + TICK_US / 2) + TICK_GUARD;
+}
+
+/*
+ * The cycle task aims at the grid point nearest to deadline - TICK_GUARD: its deadlines sit on the
+ * grid, and one aligned to an older grid must still pick its tick after the grid moved by a few
+ * microseconds (rounding down would pick the tick before and spin a whole period). Other tasks
+ * take the last grid point at or before deadline - TICK_GUARD, so they never wake late.
+ */
 static void sleep_until_us(int64_t deadline)
 {
-   const int64_t tick_us = 1000000 / configTICK_RATE_HZ;
-   int64_t remaining = deadline - now_us();
-
-   if (remaining > 2 * tick_us)
+   const int64_t now = now_us();
+   if (s_grid >= 0)
    {
-      vTaskDelay((TickType_t)((remaining - tick_us) / tick_us));
+      const int cycle = xTaskGetCurrentTaskHandle() == s_learner;
+      const int64_t aim = deadline - TICK_GUARD + (cycle ? TICK_US / 2 : 0);
+      const int64_t k = (floor_grid(aim) - floor_grid(now)) / TICK_US;
+      if (k >= 1)
+      {
+         vTaskDelay((TickType_t)k);
+         if (cycle)
+         {
+            learn_tick(now_us());
+         }
+      }
+   }
+   else if (deadline - now > 2 * TICK_US)
+   {
+      vTaskDelay((TickType_t)((deadline - now - TICK_US) / TICK_US));
    }
    while (now_us() < deadline)
    {

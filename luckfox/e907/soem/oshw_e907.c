@@ -24,12 +24,22 @@
 #include <sunxi_hal_common.h>
 #include <hal_time.h>
 #include <hal_ethernet.h>
+#include <hal_gpio.h>
 #include "oshw.h"
 #include "soem_e907.h"
+#include "soem_esp.h"
 
 #define GMAC1_BASE     0x04510000u
 #define GMAC1_TX_DELAY 10
 #define GMAC1_RX_DELAY 8
+/* PHY 2 reset, active low (board.dts mdio0 ethernet-phy@2 reset-gpios = PC8). Linux's
+ * phy_detach() asserts it on ifdown; the E907 releases it before it starts the MAC. */
+#define GMAC1_PHY_RST  SUNXI_GPC(8)
+/* GMAC_PHYIF_CONTROL_STATUS: the RGMII in-band status the PHY sends between frames. Read on the
+ * Lume 2026-12-13: 0 before the link, 0x000b0000 with the link up to a slave (LNKSTS, 100 Mbit/s,
+ * full duplex). It keeps its last value while the PHY is held in reset (no receive clock). */
+#define GMAC_PHYIF     0x00f8
+#define PHYIF_LNKSTS   (1u << 19)
 
 #define DESC_SIZE      64   /* one cache line per descriptor, as the SDK example */
 #define RX_DESC_CNT    8
@@ -149,6 +159,21 @@ bool soem_e907_gmac_is_up(void)
    return s_mac_up;
 }
 
+void soem_e907_phy_reset(bool hold)
+{
+   hal_gpio_set_data(GMAC1_PHY_RST, hold ? 0 : 1);
+}
+
+int soem_e907_phy_reset_level(void)
+{
+   return hal_gpio_get_data(GMAC1_PHY_RST);
+}
+
+bool soem_e907_link_is_up(void)
+{
+   return s_mac_up && (readl(GMAC1_BASE + GMAC_PHYIF) & PHYIF_LNKSTS) != 0;
+}
+
 struct dwmac_instance *soem_e907_mac(void)
 {
    return &s_mac;
@@ -196,6 +221,16 @@ int soem_e907_raw_recv(uint8_t **buf, uint32_t timeout_us)
 void soem_e907_get_stats(soem_e907_stats_t *out)
 {
    *out = s_stats;
+}
+
+/* soem_esp.h, for the shared ecat_master.c. Frames are polled, so none is dropped by a queue. */
+void soem_esp_get_stats(soem_esp_stats_t *out)
+{
+   out->rx_frames = s_stats.rx_frames;
+   out->rx_dropped = 0;
+   out->rx_non_ecat = s_stats.rx_other;
+   out->tx_frames = s_stats.tx_frames;
+   out->tx_errors = s_stats.tx_errors;
 }
 
 /* Poll for the next EtherCAT frame until timeout_us; keep it in the slot. 1 = a frame is there. */

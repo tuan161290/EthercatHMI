@@ -177,10 +177,23 @@ Một CL3B-EC507 trên `eth1`, servo tắt. "Tải" = 4 × `dd` cộng một vò
 - **Lỗi đã sửa (2026-12-13):** trong Linux, vòng `ecat` chạy khoảng 6400 chu kỳ/s thay vì 1000 và "wake late" in ra số âm. `app_core.c` tính hạn theo `esp_timer_get_time()` (tính từ lúc `ehmi` chạy), còn `osal_monotonic_sleep()` của SOEM Linux ngủ tới hạn tuyệt đối của `CLOCK_MONOTONIC` (tính từ lúc boot), nên hạn luôn ở quá khứ. `luckfox/soem/osal.c` giờ dùng mốc của `esp_timer` như port ESP (`esp_timer_epoch_us()`, LUME-PORT PATCH).
 - Mỗi lần master dừng khi bus ở OP, driver báo 0x821B; `ehmi` tự xoá khi đứng yên (khoảng 10 s), như trên ESP.
 
+### Bước 3: master EtherCAT trên E907 (2026-12-13)
+
+Người dùng chốt (2026-12-13): 4 nhân A7 chạy Linux và HMI, E907 lo toàn bộ EtherCAT, dù SOEM trong Linux đã đủ cho PP. Khi `ehmi` hay Linux chết hoặc khởi động lại (mất nhịp tim), E907 **giữ bus ở OP và quick stop mọi trục** (cách A của người dùng), không thả bus.
+
+- Logic bus tách khỏi `app_core.c` thành `firmware/components/ecat/ecat_master.c` (scan → so topology → OP, vòng chu kỳ, giám sát slave, thống kê, xem topology). Phần riêng của mỗi nền tảng đi qua `ecat_master_port_t`: bật mạng, trạng thái link, căn hạn chu kỳ, nhận trạng thái. ESP và Lume (Linux) dùng `app_core.c` như trước; đã build cả hai, Lume vẫn lên OP với CL3B.
+- E907 build nguyên `components/ecat` (trừ kho topology NVS), cộng:
+  - `luckfox/e907/esp/`: header thay thế ESP-IDF (`esp_log.h`, `esp_err.h`, `esp_timer.h`, `freertos/*.h`, `sdkconfig.h` …);
+  - `luckfox/e907/master/`: `ehmi_master.c` (port: nhả reset PHY, bật GMAC1, chờ link), `e907_esp.c` (log vào vòng đệm, một task ưu tiên thấp nhất gửi lên Linux, nên task chu kỳ không bao giờ chờ RPMsg), `ecat_topology_store_e907.c` (topology trong RAM; bước 4 do Linux giữ).
+- Link: E907 không có MDIO, nên đọc trạng thái RGMII in-band của MAC (`GMAC_PHYIF_CONTROL_STATUS` 0xF8): 0 khi chưa có link, `0x000b0000` khi link 100 full với slave. Thanh ghi giữ giá trị cũ khi PHY bị giữ reset; rút cáp **chưa thử**.
+- Ngủ trong chu kỳ: E907 có tick 1 ms; timer RISC-V ở 0x01a08000 thì timer 0 đang được Linux dùng làm clocksource, nên không dùng timer phần cứng. Hạn của mỗi chu kỳ được đặt ngay sau một tick (`e907_align_deadline()`): task chu kỳ ngủ bằng `vTaskDelay` tới tick đó rồi chỉ quay vòng khoảng 50 µs. Pha của tick học từ lần thức dậy nhanh nhất trong 256 lần. **Tick chạy lệch bộ đếm khoảng 30 ppm** (hạn tính theo bộ đếm trôi qua tick 30 µs mỗi giây), nên hạn được căn lại mỗi chu kỳ và chu kỳ đi theo tick.
+- Lệnh trên endpoint: `master`, rồi `topo`, `scan`, `accept`, `recheck`, `forget yes`, `stop`, `selftest`, `status`.
+- Kết quả với CL3B-EC507, 4 nhân A7 chạy tải nặng (`LOAD=1 test_loopback.sh "master" "wait 8" "accept" "wait 30" "status" "stop"`): scan, Accept, remap PDO, OP; 30 s với WKC 3/3, 0 lỗi WKC, 0 trễ chu kỳ, RTT 36–63 µs, đúng 1000 chu kỳ/s; `selftest` đạt (23 mục); `stop` rời OP. "Wake late max" là 225 µs mỗi giây, đều đặn: nghi do gửi dòng log qua RPMsg (**chưa kiểm**).
+
 ### Bước tiếp theo
 
-1. ~~Thử với slave thật~~ (2026-12-13, xem trên).
-2. Vòng PDO 1 ms trên E907: đưa bus lên OP, kiểm WKC. Sau đó chuyển `ecat_axis`, `ecat_io`, so topology và SDO (hook R1EC, remap PDO của driver) sang E907.
+1. ~~Thử với slave thật~~, ~~vòng PDO 1 ms trên E907 tới OP~~ (2026-12-13, xem trên).
+2. Giao thức RPMsg nhị phân: E907 gửi trạng thái trục, ảnh IO, xem topology và trạng thái bus; Linux gửi lệnh trục, force IO, việc SDO, Scan/Accept/Re-check, nhịp tim và topology đã lưu. Mất nhịp tim thì quick stop, giữ OP.
 3. Phía Linux: thay các lệnh gọi ecat bằng proxy qua RPMsg (snapshot trạng thái khoảng 50 Hz, lệnh từ HMI).
 4. Giao GMAC1 hẳn cho E907: tắt `gmac1` trong device tree của Linux. Khi đó E907 tự bật clock, chân và reset PHY. PHY tự đàm phán 100 full với slave nên không cần MDIO.
 

@@ -30,3 +30,10 @@ int soem_e907_raw_send(const uint8_t *frame, int len);
 int soem_e907_raw_recv(uint8_t **buf, uint32_t timeout_us);
 
 void soem_e907_get_stats(soem_e907_stats_t *out);
+/** PHY 2's reset line (PC8): hold = true asserts it. */
+void soem_e907_phy_reset(bool hold);
+int soem_e907_phy_reset_level(void);
+/** Link to the first slave, from the RGMII in-band status (needs the MAC up). */
+bool soem_e907_link_is_up(void);
+/** osal_e907.c: first cycle deadline at or after t (us) that the cycle task can wake up for on a tick. */
+int64_t e907_align_deadline(int64_t t);
