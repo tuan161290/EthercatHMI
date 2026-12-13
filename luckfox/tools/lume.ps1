@@ -9,8 +9,10 @@
 
   -Nas root@192.168.31.254 (TrueNAS with the Docker container), -Board root@<board IP>.
   ssh/scp are Windows OpenSSH: they use your keys in ~\.ssh, or ask for the password.
-  'deploy' also stops the Luckfox LVGL demo at boot (chmod -x /etc/init.d/S71lvgl_launcher):
-  both would draw on /dev/fb0. 'deploy -Restore' undoes that and removes the HMI's init script.
+  'deploy' also deletes the Luckfox LVGL demo (/usr/bin/luckfox_lvgl_demo and its init script
+  /etc/init.d/S71lvgl_launcher): both would draw on /dev/fb0, the HMI runs alone. 'deploy -Restore'
+  only removes the HMI's init script; the demo comes back from a backup copy (tar with its paths,
+  e.g. D:\esp\backup\lume\luckfox_lvgl_demo_2026-12-13.tgz) or a new firmware image.
 #>
 param(
     [Parameter(Position = 0)][ValidateSet('build', 'deploy', 'all', 'log', 'cmd')][string]$Action = 'all',
@@ -62,7 +64,7 @@ docker cp ${Container}:/work/ehmi-build/ehmi.stripped /tmp/ehmi
 
 function Deploy-Lume {
     if ($Restore) {
-        Invoke-Checked ssh @($Board, '/etc/init.d/S90ehmi stop; rm -f /etc/init.d/S90ehmi; chmod +x /etc/init.d/S71lvgl_launcher; echo restored: reboot to get the Luckfox demo back')
+        Invoke-Checked ssh @($Board, '/etc/init.d/S90ehmi stop; rm -f /etc/init.d/S90ehmi; echo "HMI removed; the Luckfox demo was deleted by deploy: unpack its backup (tar xzf ... -C /) and reboot"')
         return
     }
     if (-not (Test-Path $Bin)) { throw "$Bin missing: run 'build' first" }
@@ -75,9 +77,9 @@ function Deploy-Lume {
 set -e
 chmod +x /opt/ehmi/ehmi.new /etc/init.d/S90ehmi /usr/bin/ehmi-cmd
 /etc/init.d/S90ehmi stop || true
-# the Luckfox LVGL demo draws on the same frame buffer: off at boot, stopped now
-[ -x /etc/init.d/S71lvgl_launcher ] && chmod -x /etc/init.d/S71lvgl_launcher
+# the Luckfox LVGL demo draws on the same frame buffer: deleted, the HMI runs alone
 killall luckfox_lvgl_demo 2>/dev/null || true
+rm -f /etc/init.d/S71lvgl_launcher /usr/bin/luckfox_lvgl_demo
 mv -f /opt/ehmi/ehmi.new /opt/ehmi/ehmi
 sync
 /etc/init.d/S90ehmi start

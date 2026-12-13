@@ -1,7 +1,10 @@
 #!/bin/sh
-# EtherCAT HMI (luckfox/): start at boot instead of the Luckfox LVGL demo.
-# Install: /etc/init.d/S90ehmi, the program in /opt/ehmi/ehmi (tools/deploy.ps1 does both) and
-# disable /etc/init.d/S71lvgl_launcher (chmod -x): both would draw on /dev/fb0.
+# EtherCAT HMI (luckfox/): the only program on the screen. Started at boot and started again two
+# seconds after it exits, so the screen never stays dark.
+# Install: /etc/init.d/S90ehmi and the program in /opt/ehmi/ehmi (tools/lume.ps1 deploy does both).
+# The Luckfox LVGL demo (/usr/bin/luckfox_lvgl_demo, /etc/init.d/S71lvgl_launcher) also draws on
+# /dev/fb0: deploy deletes it (removed from the user's board on 2026-12-13, copy on the PC in
+# D:\esp\backup\lume\).
 # Settings (EHMI_*) can be put in /opt/ehmi/ehmi.env, one VAR=value per line.
 
 DAEMON=/opt/ehmi/ehmi
@@ -21,13 +24,18 @@ start() {
     for vt in /sys/class/vtconsole/vtcon*/bind; do [ -w "$vt" ] && echo 0 > "$vt"; done
     # Keep the log small on NAND: the previous run's log is kept once.
     [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
-    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c "exec $DAEMON >$LOG 2>&1"
+    # The pid file names the loop's shell: stop ends the loop first, then ehmi.
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c \
+        "while :; do $DAEMON >>$LOG 2>&1; echo \"ehmi exited (\$?): started again in 2 s\" >>$LOG; sleep 2; done"
     echo "ehmi started (log $LOG, commands: ehmi-cmd <command>)"
 }
 
 stop() {
     start-stop-daemon -K -p "$PIDFILE" -s TERM 2>/dev/null
     rm -f "$PIDFILE"
+    killall -TERM ehmi 2>/dev/null
+    for i in 1 2 3 4 5; do pidof ehmi >/dev/null || return 0; sleep 1; done
+    killall -KILL ehmi 2>/dev/null
 }
 
 case "$1" in

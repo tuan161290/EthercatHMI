@@ -2,7 +2,7 @@
 
 Thư mục `luckfox/` (2026-12-12) chạy **General App** của EthercatHMI trên Luckfox Lume như một chương trình Linux (`ehmi`). Mã nguồn vẫn là `firmware/components` (hmi, ecat, machine, app_core, SOEM) dùng chung với ESP32-P4. `luckfox/` chỉ thêm lớp thay thế cho ESP-IDF/FreeRTOS và phần board.
 
-**Trạng thái (2026-12-13):** build sạch trong container (0 cảnh báo) và chạy trên board của người dùng (chạy tay, chưa cài `S90ehmi`), không có slave:
+**Trạng thái (2026-12-13):** build sạch trong container (0 cảnh báo) và chạy trên board của người dùng, không có slave. Từ 2026-12-13 ehmi là chương trình duy nhất trên màn hình: demo LVGL của Luckfox đã bị xoá, `S90ehmi` chạy ehmi lúc boot:
 - HMI lên sau 0,8 s.
 - Hướng xoay 270° và cảm ứng đúng: người dùng tự bấm qua Settings, Display, Network, System info; kéo thanh trượt màu được.
 - CPU core0 1–8 %, LVGL 1–5 khung/s khi chạm.
@@ -84,13 +84,14 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 ## 4. Trên board
 
 - Chương trình: `/opt/ehmi/ehmi`; dữ liệu: `/opt/ehmi/data/`; log: `/var/log/ehmi.log` (bản trước: `.1`).
-- `/etc/init.d/S90ehmi` khởi động lúc boot: bỏ địa chỉ IP và DHCP trên `eth1`, nhả fbcon, chạy `ehmi` nền. `deploy` tắt `S71lvgl_launcher` (chmod -x) vì demo LVGL cũng vẽ lên `/dev/fb0`. `lume.ps1 deploy -Restore` trả lại như cũ.
+- `/etc/init.d/S90ehmi` khởi động lúc boot: bỏ địa chỉ IP và DHCP trên cổng EtherCAT (`EHMI_ECAT_IF`), nhả fbcon, chạy `ehmi` nền. Ehmi thoát hay crash thì sau 2 s được chạy lại (vòng lặp shell; `S90ehmi stop` dừng vòng lặp trước rồi mới dừng ehmi). Đã thử trên board: `kill -9` → chạy lại; reboot → chỉ có ehmi, HMI lên sau khoảng 1 s kể từ khi ehmi chạy.
+- Chỉ ehmi vẽ lên `/dev/fb0`: `deploy` **xoá** demo LVGL của Luckfox (`/usr/bin/luckfox_lvgl_demo`, `/etc/init.d/S71lvgl_launcher`). Trên board của người dùng đã xoá ngày 2026-12-13 theo yêu cầu. Bản sao ở `D:\esp\backup\lume\luckfox_lvgl_demo_2026-12-13.tgz` (tar có đường dẫn, md5 của chương trình 563a1b2e…); muốn lấy lại thì `tar xzf ... -C /` rồi reboot. `S70launcher` (Qt `Launcher`) không làm gì vì board không có `/usr/bin/Launcher`. `lume.ps1 deploy -Restore` chỉ gỡ `S90ehmi`.
 - Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_LAN_IF` (eth0), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
 - Nối dây: `eth0` vào mạng LAN (SSH, deploy, NTP), `eth1` vào cổng IN của slave EtherCAT đầu tiên. **Chưa kiểm** cổng RJ45 nào trên board là `eth0`/`eth1`.
 - **Board của người dùng hiện cắm ngược** (2026-12-13): cáp PC/LAN ở `eth1` (192.168.249.78, SSH), `eth0` không có cáp. Vì vậy `/opt/ehmi/ehmi.env` có `EHMI_ECAT_IF=eth0`, `EHMI_LAN_IF=eth1` (để SOEM không chiếm cổng SSH). Đổi lại cáp thì xoá hai dòng đó.
-- Chạy tay (khi chưa cài `S90ehmi`): `killall luckfox_lvgl_demo`; ghi `0` vào `/sys/class/vtconsole/vtcon*/bind`; nạp `ehmi.env` (`set -a; . /opt/ehmi/ehmi.env; set +a`); rồi `setsid /opt/ehmi/ehmi </dev/null >/tmp/ehmi.log 2>&1 &`. Khởi động lại board thì demo Luckfox quay lại.
-- Chụp màn hình: `echo screenshot > /run/ehmi.cmd`, lấy phần log mới của `/tmp/ehmi.log` về PC thành file, rồi `python firmware/tools/screenshot.py <file> out.png`.
+- Thay chương trình: chép vào `/opt/ehmi/ehmi`, rồi `/etc/init.d/S90ehmi restart`.
+- Chụp màn hình: `echo screenshot > /run/ehmi.cmd`, lấy phần log mới của `/var/log/ehmi.log` về PC thành file, rồi `python firmware/tools/screenshot.py <file> out.png`.
 
 ### Simulator
 
@@ -144,7 +145,7 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 
 ## 6. Việc còn lại (theo thứ tự)
 
-1. ~~Build lần đầu~~, ~~ảnh, hướng xoay, cảm ứng, RAM~~ (2026-12-13). Còn: đèn nền (`/sys/class/backlight`, Settings › Display), FPS khi cuộn (`ehmi-cmd cpu 10`), cài `S90ehmi` (cần người dùng đồng ý: tắt demo Luckfox lúc boot).
+1. ~~Build lần đầu~~, ~~ảnh, hướng xoay, cảm ứng, RAM~~ (2026-12-13). Còn: đèn nền (`/sys/class/backlight`, Settings › Display), FPS khi cuộn (`ehmi-cmd cpu 10`). ~~Cài `S90ehmi`, xoá demo~~ (2026-12-13).
 2. EtherCAT: `selftest`, rồi bus thật (topology, OP, WKC), đo `ecat_mon` trên kernel thường; nếu jitter lớn thì thử `linux-5.10-rt`.
 3. G2D nếu xoay bằng CPU tốn nhiều.
 4. Machine store trên UBIFS: thời gian `store test`, mất điện khi đang lưu.
