@@ -488,6 +488,14 @@ void net_status(net_status_t *out)
     out->last_sync = time(NULL) - 120;
 }
 
+/* The Luckfox Lume's LAN card (net_lume.c); example addresses. */
+void net_lan_info(net_lan_t *out)
+{
+    *out = (net_lan_t){.ifname = "eth0", .carrier = true, .speed_mbps = 1000, .full_duplex = true,
+                       .mac = {0x02, 0x00, 0x00, 0x12, 0x34, 0x56}, .ip = {192, 168, 1, 120}, .prefix = 24,
+                       .gateway = {192, 168, 1, 1}, .dns = {192, 168, 1, 1}};
+}
+
 int net_scan_results(net_ap_t *out, int max)
 {
     const int n = (int)(sizeof(s_aps) / sizeof(s_aps[0])) < max ? (int)(sizeof(s_aps) / sizeof(s_aps[0])) : max;

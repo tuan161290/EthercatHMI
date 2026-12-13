@@ -56,7 +56,11 @@ static const struct {
     [SUB_USERS] = {"Users", "User & password", "Login and access levels", "Admin", HMI_ICON_USER},
     [SUB_MAINTENANCE] = {"Maintenance", "Maintenance", "Run hours and service", "Engineer", HMI_ICON_WRENCH},
     [SUB_ETHERCAT] = {"EtherCAT", "EtherCAT", "Bus scan, topology, timing", "Engineer", HMI_ICON_NETWORK},
+#if CONFIG_BOARD_LUCKFOX_LUME
+    [SUB_NETWORK] = {"Network", "Network", "LAN and internet time", "Admin", HMI_ICON_NETWORK},
+#else
     [SUB_NETWORK] = {"Network", "Network", "Wi-Fi and internet time", "Admin", HMI_ICON_WIFI},
+#endif
     [SUB_SYSTEM] = {"Display", "Display", "Brightness, colours, screen off", "Admin", HMI_ICON_MONITOR},
     [SUB_INFO] = {"System info", "System info", "Memory, firmware, uptime", "Admin", HMI_ICON_INFO},
     [SUB_BACKUP] = {"Backup", "Backup / restore", "Export and import (SD card)", "Admin", HMI_ICON_DOWNLOAD},

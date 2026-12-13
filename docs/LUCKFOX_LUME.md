@@ -2,7 +2,13 @@
 
 Thư mục `luckfox/` (2026-12-12) chạy **General App** của EthercatHMI trên Luckfox Lume như một chương trình Linux (`ehmi`). Mã nguồn vẫn là `firmware/components` (hmi, ecat, machine, app_core, SOEM) dùng chung với ESP32-P4. `luckfox/` chỉ thêm lớp thay thế cho ESP-IDF/FreeRTOS và phần board.
 
-**Trạng thái (2026-12-12):** mã đã viết xong nhưng **chưa biên dịch lần nào** (chưa chạy trong container SDK) và chưa chạy trên board. Mọi mục ghi "chưa kiểm" bên dưới là việc cần làm.
+**Trạng thái (2026-12-13):** build sạch trong container (0 cảnh báo) và chạy trên board của người dùng (chạy tay, chưa cài `S90ehmi`), không có slave:
+- HMI lên sau 0,8 s.
+- Hướng xoay 270° và cảm ứng đúng: người dùng tự bấm qua Settings, Display, Network, System info; kéo thanh trượt màu được.
+- CPU core0 1–8 %, LVGL 1–5 khung/s khi chạm.
+- RAM: 36 MB trống trên 79 MB, `ehmi` chiếm khoảng 6,4 MB (đỉnh 8 MB), 10 thread.
+
+Chưa kiểm: đèn nền, EtherCAT với slave, thời gian thực. Các mục ghi "chưa kiểm" bên dưới vẫn là việc cần làm.
 
 ## 1. Phần cứng
 
@@ -34,11 +40,15 @@ Mọi thứ chạy trong một tiến trình Linux, giống cách chia việc tr
 | esp_lvgl_port | thread LVGL + khoá đệ quy, display và touch cho LVGL | `port/esp_lvgl_port_lume.c` |
 | GT911/GT9271 qua I2C | evdev (`/dev/input/eventN`, tên chứa "gt9") | `board/board_display_lume.c` |
 | RX8025T | `/dev/rtc0` (RTC của T153, chưa kiểm pin backup) | `board/board_rtc_lume.c` |
-| Wi-Fi qua ESP32-C6 | không có Wi-Fi: trang Network hiện cổng LAN `eth0`; NTP bằng `ntpd` của busybox | `net/net_lume.c` |
+| Wi-Fi qua ESP32-C6 | không có Wi-Fi: Settings › Network hiện thẻ LAN (cổng, cáp và tốc độ, IPv4/prefix, gateway, DNS, MAC; chỉ đọc, do Linux cấu hình; `net_lan_info()`), cổng `eth0` hoặc `EHMI_LAN_IF`. Giờ Internet: xem dưới | `net/net_lume.c` |
 | Console USB-Serial-JTAG | stdin nếu chạy tay qua SSH; khi chạy nền thì FIFO `/run/ehmi.cmd` (`ehmi-cmd <lệnh>`) | `port/esp_console_lume.c` |
 | CPU load từ FreeRTOS | `/proc/stat` (core 0 = trung bình CPU 0-2, core 1 = CPU 3) | `hmi/hmi_lume.c` |
 
 - HMI bố trí ảnh ngang **1280x720** (`BOARD_UI_*`, nhánh `CONFIG_BOARD_LUCKFOX_LUME` trong `firmware/components/board/include/board_lcd_res.h`). Tấm màn 720x1280 dọc được xoay ở bước hiển thị, không phải trong LVGL, nên `hmi_display.c` (cân màu) và lệnh `screenshot` chạy nguyên như trên ESP.
+- Giờ Internet: `ehmi` tự gửi một gói SNTP (UDP, cổng nguồn ngẫu nhiên) tới server nhập trên HMI. Đồng bộ được thì ghi giờ vào RTC; hỏng thì thử lại sau 1 phút, được thì sau 1 giờ.
+  - Lý do: image gốc chạy sẵn `ntpd` của ntp.org (`/etc/init.d/S49ntp`, server trong `/etc/ntp.conf`). Daemon này giữ UDP 123 nên không chạy được `ntpd` thứ hai (lỗi "ntpd failed (1)" của bản đầu). Kernel cũng giữ cờ `STA_UNSYNC` hơn 10 phút dù server vẫn trả lời, nên không dựa vào cờ đó được.
+  - Khi daemon đang chạy, `ehmi` chỉ chỉnh đồng hồ nếu lệch quá 1 s; phần lệch nhỏ hơn để daemon tự điều chỉnh dần.
+  - Trên board (2026-12-13): lệch -16 ms, RTC từ 1970 thành đúng giờ (`hwclock -r`).
 - Hướng xoay mặc định 270° (2026-12-13): 90° (giống `luckfox_lvgl_demo 0 1`) cho ảnh ngược 180° trên board của người dùng; 270° khớp với `fbcon=rotate:3` của kernel. Cảm ứng xoay theo cùng giá trị. Đổi không cần build lại bằng `EHMI_ROTATION` trong `/opt/ehmi/ehmi.env`.
 - Xoay bằng CPU: mỗi khung hình chỉ vẽ lại vùng thay đổi (và vùng của khung trước, trang ẩn còn thiếu). Session 2026-12-12 thấy LVGL 8 xoay bằng CPU và chép cả khung 3,6 MB thì giật, còn G2D thì mượt. Nếu CPU không đủ thì bước sau là G2D (`/dev/g2d`, `G2D_ROTATE`, như bản demo dựng ngày 2026-12-12, ghi chú build ở `/mnt/LEXAR/lume-build/backup/lvdemo_g2d_BUILD.txt` trên NAS).
 - SOEM: `luckfox/soem/` là `osal/linux` và `oshw/linux` của SOEM upstream, đúng commit trong `firmware/components/soem/SOEM_UPSTREAM.md`. `nicdrv.c` có 4 dòng `LUME-PORT PATCH`: lấy tên cổng từ `soem_esp_attach()` (app_core gọi `ecx_init(&ctx, "eth0")`) và đếm khung. `port/ec_config.c` (bản vá R1EC) và `pdo_layout.c` dùng chung, CMake chép sang thư mục build để không lẫn `oshw.h`/`nicdrv.h` của ESP.
@@ -75,9 +85,16 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 
 - Chương trình: `/opt/ehmi/ehmi`; dữ liệu: `/opt/ehmi/data/`; log: `/var/log/ehmi.log` (bản trước: `.1`).
 - `/etc/init.d/S90ehmi` khởi động lúc boot: bỏ địa chỉ IP và DHCP trên `eth1`, nhả fbcon, chạy `ehmi` nền. `deploy` tắt `S71lvgl_launcher` (chmod -x) vì demo LVGL cũng vẽ lên `/dev/fb0`. `lume.ps1 deploy -Restore` trả lại như cũ.
-- Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
+- Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_LAN_IF` (eth0), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
 - Nối dây: `eth0` vào mạng LAN (SSH, deploy, NTP), `eth1` vào cổng IN của slave EtherCAT đầu tiên. **Chưa kiểm** cổng RJ45 nào trên board là `eth0`/`eth1`.
+- **Board của người dùng hiện cắm ngược** (2026-12-13): cáp PC/LAN ở `eth1` (192.168.249.78, SSH), `eth0` không có cáp. Vì vậy `/opt/ehmi/ehmi.env` có `EHMI_ECAT_IF=eth0`, `EHMI_LAN_IF=eth1` (để SOEM không chiếm cổng SSH). Đổi lại cáp thì xoá hai dòng đó.
+- Chạy tay (khi chưa cài `S90ehmi`): `killall luckfox_lvgl_demo`; ghi `0` vào `/sys/class/vtconsole/vtcon*/bind`; nạp `ehmi.env` (`set -a; . /opt/ehmi/ehmi.env; set +a`); rồi `setsid /opt/ehmi/ehmi </dev/null >/tmp/ehmi.log 2>&1 &`. Khởi động lại board thì demo Luckfox quay lại.
+- Chụp màn hình: `echo screenshot > /run/ehmi.cmd`, lấy phần log mới của `/tmp/ehmi.log` về PC thành file, rồi `python firmware/tools/screenshot.py <file> out.png`.
+
+### Simulator
+
+`FW_BUILD=<repo>/luckfox SIM_BUILD=<ổ>:/esp/build/hmi_sim_lume python firmware/tools/hmi_sim/sim_build.py run [trang ...]` dịch HMI với `luckfox/config/sdkconfig.h`, nên ra khung 1280x720 với các nhánh `CONFIG_BOARD_LUCKFOX_LUME` (thẻ LAN, System info của Linux). Dùng thư mục build riêng để không lẫn với bản ESP.
 
 ## 5. EtherCAT trên nhân thời gian thực E907 (AMP)
 
@@ -127,9 +144,8 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 
 ## 6. Việc còn lại (theo thứ tự)
 
-1. Build lần đầu trong container, sửa lỗi biên dịch.
-2. Chạy trên board không có slave: ảnh, hướng xoay, cảm ứng, đèn nền (`/sys/class/backlight`), FPS (`ehmi-cmd cpu 10`), RAM (`mem`).
-3. EtherCAT: `selftest`, rồi bus thật (topology, OP, WKC), đo `ecat_mon` trên kernel thường; nếu jitter lớn thì thử `linux-5.10-rt`.
-4. G2D nếu xoay bằng CPU tốn nhiều.
-5. Machine store trên UBIFS: thời gian `store test`, mất điện khi đang lưu.
-6. Màn khác (4,3/5/7"): một bộ thông số panel trong device tree cho mỗi màn, và `LUME_UI_*`.
+1. ~~Build lần đầu~~, ~~ảnh, hướng xoay, cảm ứng, RAM~~ (2026-12-13). Còn: đèn nền (`/sys/class/backlight`, Settings › Display), FPS khi cuộn (`ehmi-cmd cpu 10`), cài `S90ehmi` (cần người dùng đồng ý: tắt demo Luckfox lúc boot).
+2. EtherCAT: `selftest`, rồi bus thật (topology, OP, WKC), đo `ecat_mon` trên kernel thường; nếu jitter lớn thì thử `linux-5.10-rt`.
+3. G2D nếu xoay bằng CPU tốn nhiều.
+4. Machine store trên UBIFS: thời gian `store test`, mất điện khi đang lưu.
+5. Màn khác (4,3/5/7"): một bộ thông số panel trong device tree cho mỗi màn, và `LUME_UI_*`.

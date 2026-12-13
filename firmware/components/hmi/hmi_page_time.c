@@ -22,6 +22,13 @@
 #define RIGHT_W     340
 #define VALUE_W     132
 #define TZ_STEP_MIN 15
+#if CONFIG_BOARD_LUCKFOX_LUME /* no Wi-Fi: the LAN, set up by Linux */
+#define NEEDS_LINK "Needs the LAN"
+#define LINK_SET   "the LAN"
+#else
+#define NEEDS_LINK "Needs Wi-Fi"
+#define LINK_SET   "Wi-Fi"
+#endif
 #define TZ_COUNT    ((MACHINE_TZ_MAX_MINUTES - MACHINE_TZ_MIN_MINUTES) / TZ_STEP_MIN + 1)
 
 static EXT_RAM_BSS_ATTR struct {
@@ -242,7 +249,7 @@ static void ntp_show(void)
         localtime_r(&st.last_sync, &l);
         strftime(t, sizeof(t), "Synced %H:%M", &l);
     } else {
-        snprintf(t, sizeof(t), st.state == NET_WIFI_CONNECTED ? "Waiting" : "Needs Wi-Fi");
+        snprintf(t, sizeof(t), st.state == NET_WIFI_CONNECTED ? "Waiting" : NEEDS_LINK);
     }
     hmi_set_text(s_tm.ntp_val, t);
 }
@@ -254,7 +261,7 @@ static void ntp_toggle_cb(lv_event_t *e)
     net_status(&st);
     (void)net_set_ntp(!st.ntp_on, NULL);
     hmi_switch_set(s_tm.ntp_sw, !st.ntp_on);
-    hmi_set_text(s_tm.message, st.ntp_on ? "Internet time off." : "Internet time on: Wi-Fi and the server are set in "
+    hmi_set_text(s_tm.message, st.ntp_on ? "Internet time off." : "Internet time on: " LINK_SET " and the server are set in "
                                                                   "Settings \xE2\x80\xBA Network.");
 }
 

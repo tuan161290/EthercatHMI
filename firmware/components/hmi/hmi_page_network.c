@@ -6,6 +6,9 @@
  * return at once) and follows net_status() in its poll: scanning, joining and the NTP sync run in
  * the net task. Opening the page with Wi-Fi on starts a scan. Tapping a network asks for its
  * password on the on-screen keyboard (hmi_text_input); an open network asks for a confirmation.
+ *
+ * The Luckfox Lume has no Wi-Fi: its left card is the wired LAN (net_lan_info(), read-only, as Linux
+ * set it up) instead of the Wi-Fi switch, scan list and join dialogs.
  */
 
 #include <stdio.h>
@@ -21,11 +24,21 @@
 #define ROW_H    56
 #define LABEL_W  92
 #define SIG_W    132
+#define LAN_KEY_W 170
+
+#if CONFIG_BOARD_LUCKFOX_LUME
+#define LINK_WORD "the LAN"
+#else
+#define LINK_WORD "Wi-Fi"
+#endif
 
 static EXT_RAM_BSS_ATTR struct {
     lv_obj_t *wifi_sw, *wifi_tag, *wifi_detail;
     lv_obj_t *scan_btn, *scan_label, *list, *forget_btn, *message;
     lv_obj_t *ntp_sw, *server_val, *sync_val, *clock_val, *ntp_err;
+#if CONFIG_BOARD_LUCKFOX_LUME
+    lv_obj_t *lan_if, *lan_cable, *lan_ip, *lan_gw, *lan_dns, *lan_mac;
+#endif
     lv_timer_t *poll;
     net_status_t st;
     uint32_t list_gen; /* what the list was built for */
@@ -44,11 +57,6 @@ static void message(const char *text, bool error)
     }
 }
 
-static const char *signal_word(int rssi)
-{
-    return rssi >= -55 ? "Excellent" : rssi >= -67 ? "Good" : rssi >= -75 ? "Fair" : "Weak";
-}
-
 /* One-line label that ends in "..." when it does not fit. */
 static lv_obj_t *dots_label(lv_obj_t *parent, const char *text, int px, hmi_weight_t w, uint32_t color)
 {
@@ -56,6 +64,108 @@ static lv_obj_t *dots_label(lv_obj_t *parent, const char *text, int px, hmi_weig
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_height(l, lv_font_get_line_height(hmi_font(px, w)));
     return l;
+}
+
+#if CONFIG_BOARD_LUCKFOX_LUME
+
+/* ---- LAN card (Luckfox Lume) ---- */
+
+static lv_obj_t *lan_row(lv_obj_t *card, const char *name)
+{
+    lv_obj_t *r = hmi_box(card, LV_FLEX_FLOW_ROW, 12);
+    lv_obj_set_size(r, LV_PCT(100), ROW_H);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    hmi_divider_top(r);
+    lv_obj_set_width(hmi_label(r, name, HMI_FS_BODY, HMI_REGULAR, HMI_TEXT_2), LAN_KEY_W);
+    lv_obj_t *v = dots_label(r, "", HMI_FS_BODY, HMI_REGULAR, HMI_TEXT);
+    lv_obj_set_flex_grow(v, 1);
+    return v;
+}
+
+static void lan_card(lv_obj_t *body)
+{
+    lv_obj_t *card = hmi_card(body, 10, 16, 8);
+    lv_obj_set_style_pad_bottom(card, 12, 0);
+    lv_obj_set_height(card, LV_PCT(100));
+    lv_obj_set_flex_grow(card, 1);
+
+    lv_obj_t *top = hmi_box(card, LV_FLEX_FLOW_ROW, 10);
+    lv_obj_set_size(top, LV_PCT(100), 40);
+    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    hmi_icon(top, HMI_ICON_NETWORK, 20, HMI_TEXT);
+    hmi_label(top, "LAN", HMI_FS_BODY, HMI_SEMIBOLD, HMI_TEXT);
+    hmi_spacer(top);
+    s_nw.wifi_tag = hmi_tag(top, true);
+
+    lv_obj_t *rows = hmi_box(card, LV_FLEX_FLOW_COLUMN, 0);
+    lv_obj_set_width(rows, LV_PCT(100));
+    lv_obj_set_style_pad_top(rows, 8, 0);
+    s_nw.lan_if = lan_row(rows, "Port");
+    s_nw.lan_cable = lan_row(rows, "Cable");
+    s_nw.lan_ip = lan_row(rows, "IPv4 address");
+    s_nw.lan_gw = lan_row(rows, "Gateway");
+    s_nw.lan_dns = lan_row(rows, "DNS server");
+    s_nw.lan_mac = lan_row(rows, "MAC address");
+
+    hmi_spacer(card);
+    lv_obj_t *note = hmi_label(card,
+                               "Set up by Linux: the address comes from the network (DHCP). The EtherCAT bus uses "
+                               "the other port.",
+                               HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_width(note, LV_PCT(100));
+    s_nw.message = dots_label(card, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_width(s_nw.message, LV_PCT(100));
+}
+
+static void ip_text(char *t, size_t len, const uint8_t ip[4], int prefix)
+{
+    if (ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0) {
+        snprintf(t, len, "None");
+    } else if (prefix > 0) {
+        snprintf(t, len, "%u.%u.%u.%u / %d", ip[0], ip[1], ip[2], ip[3], prefix);
+    } else {
+        snprintf(t, len, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    }
+}
+
+static void lan_show(void)
+{
+    net_lan_t lan;
+    net_lan_info(&lan);
+    const bool has_ip = lan.ip[0] || lan.ip[1] || lan.ip[2] || lan.ip[3];
+    if (!lan.carrier) {
+        hmi_tag_set(s_nw.wifi_tag, "No cable", HMI_CRITICAL_BG, HMI_CRITICAL);
+    } else if (!has_ip) {
+        hmi_tag_set(s_nw.wifi_tag, "No address", HMI_CAUTION_BG, HMI_CAUTION);
+    } else {
+        hmi_tag_set(s_nw.wifi_tag, "Connected", HMI_SUCCESS_BG, HMI_SUCCESS);
+    }
+    char t[64];
+    hmi_set_text(s_nw.lan_if, lan.ifname);
+    if (!lan.carrier) {
+        snprintf(t, sizeof(t), "Not plugged in");
+    } else if (lan.speed_mbps > 0) {
+        snprintf(t, sizeof(t), "Link up \xC2\xB7 %d Mbit/s %s", lan.speed_mbps, lan.full_duplex ? "full duplex" : "half duplex");
+    } else {
+        snprintf(t, sizeof(t), "Link up");
+    }
+    hmi_set_text(s_nw.lan_cable, t);
+    ip_text(t, sizeof(t), lan.ip, lan.prefix);
+    hmi_set_text(s_nw.lan_ip, t);
+    ip_text(t, sizeof(t), lan.gateway, 0);
+    hmi_set_text(s_nw.lan_gw, t);
+    ip_text(t, sizeof(t), lan.dns, 0);
+    hmi_set_text(s_nw.lan_dns, t);
+    snprintf(t, sizeof(t), "%02x:%02x:%02x:%02x:%02x:%02x", lan.mac[0], lan.mac[1], lan.mac[2], lan.mac[3], lan.mac[4],
+             lan.mac[5]);
+    hmi_set_text(s_nw.lan_mac, t);
+}
+
+#else /* Wi-Fi */
+
+static const char *signal_word(int rssi)
+{
+    return rssi >= -55 ? "Excellent" : rssi >= -67 ? "Good" : rssi >= -75 ? "Fair" : "Weak";
 }
 
 /* ---- Joining ---- */
@@ -355,6 +465,8 @@ static void wifi_card(lv_obj_t *body)
     lv_obj_add_event_cb(s_nw.forget_btn, forget_cb, LV_EVENT_CLICKED, NULL);
 }
 
+#endif /* Wi-Fi */
+
 /* ---- Internet time card ---- */
 
 static void ntp_toggle_cb(lv_event_t *e)
@@ -415,7 +527,7 @@ static void time_card(lv_obj_t *body)
     s_nw.ntp_sw = hmi_switch(top, s_nw.st.ntp_on);
 
     lv_obj_t *note = hmi_label(card,
-                               "Sets the clock from a time server once Wi-Fi is connected, then every hour, and "
+                               "Sets the clock from a time server once " LINK_WORD " is connected, then every hour, and "
                                "writes it to the RTC. Needed after a power cut while the RTC has no backup cell.",
                                HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_width(note, LV_PCT(100));
@@ -454,7 +566,7 @@ static void time_show(void)
     if (!st->ntp_on) {
         snprintf(t, sizeof(t), "Off");
     } else if (st->last_sync == 0) {
-        snprintf(t, sizeof(t), st->state == NET_WIFI_CONNECTED ? "Waiting for the server" : "Waiting for Wi-Fi");
+        snprintf(t, sizeof(t), st->state == NET_WIFI_CONNECTED ? "Waiting for the server" : "Waiting for " LINK_WORD);
     } else {
         struct tm l;
         localtime_r(&st->last_sync, &l);
@@ -489,8 +601,11 @@ static void poll_cb(lv_timer_t *t)
     if (s_nw.st.last_sync != last_sync && last_sync != 0) {
         hmi_set_text(s_nw.ntp_err, "");
     }
-    hmi_switch_set(s_nw.wifi_sw, s_nw.st.wifi_on);
     hmi_switch_set(s_nw.ntp_sw, s_nw.st.ntp_on);
+#if CONFIG_BOARD_LUCKFOX_LUME
+    lan_show();
+#else
+    hmi_switch_set(s_nw.wifi_sw, s_nw.st.wifi_on);
     wifi_status_show();
     hmi_set_text(s_nw.scan_label, s_nw.st.scanning ? "Looking..." : "");
     hmi_show(s_nw.forget_btn, s_nw.st.ssid[0] != '\0');
@@ -505,6 +620,7 @@ static void poll_cb(lv_timer_t *t)
         (ws == NET_WIFI_CONNECTED) != s_nw.list_connected || s_nw.st.wifi_on != s_nw.list_wifi_on) {
         list_build();
     }
+#endif
     time_show();
 }
 
@@ -527,7 +643,11 @@ void hmi_network_create(lv_obj_t *root, lv_obj_t *head)
     lv_obj_set_width(body, LV_PCT(100));
     lv_obj_set_flex_grow(body, 1);
     lv_obj_add_event_cb(body, deleted_cb, LV_EVENT_DELETE, NULL);
+#if CONFIG_BOARD_LUCKFOX_LUME
+    lan_card(body);
+#else
     wifi_card(body);
+#endif
     time_card(body);
     poll_cb(NULL);
     s_nw.poll = lv_timer_create(poll_cb, POLL_MS, NULL);

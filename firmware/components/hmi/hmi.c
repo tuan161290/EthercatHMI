@@ -167,8 +167,13 @@ esp_err_t hmi_start(const hmi_config_t *cfg)
     vSemaphoreDelete(s_first_frame);
     s_first_frame = NULL;
     ESP_RETURN_ON_ERROR(err, TAG, "backlight");
+#if CONFIG_BOARD_LUCKFOX_LUME
+    ESP_LOGI(TAG, "HMI up: %s panel, %u MB RAM free", board_lcd_panel_name(cfg->panel),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) >> 20));
+#else
     ESP_LOGI(TAG, "HMI up: %s panel, free internal %u B, free PSRAM %u B", board_lcd_panel_name(cfg->panel),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#endif
     return ESP_OK;
 }

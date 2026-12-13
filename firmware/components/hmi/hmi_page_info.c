@@ -6,6 +6,10 @@
  * Memory: free now, lowest since start-up (heap_caps_get_minimum_free_size) and the largest free
  * block. Internal RAM is the one to watch: the HMI draw buffer and the EtherCAT data live there,
  * and a new block must fit in one piece.
+ *
+ * On the Luckfox Lume (Linux) the rows are the system's RAM (/proc/meminfo, through the port's
+ * heap_caps), this program's resident memory (/proc/self/status) and the settings store file; the
+ * device card names the kernel, the storage and the LAN instead of ESP-IDF, flash/PSRAM and Wi-Fi.
  */
 
 #include <stdio.h>
@@ -22,9 +26,17 @@
 #include "hmi_internal.h"
 #include "machine_store.h"
 #include "net.h"
+#if CONFIG_BOARD_LUCKFOX_LUME
+#include <stdlib.h>
+#include <sys/statvfs.h>
+#endif
 
 #define POLL_MS  1000
+#if CONFIG_BOARD_LUCKFOX_LUME
+#define RIGHT_W  460 /* 1280 px wide: room for "Allwinner T153 · 4 x Cortex-A7" */
+#else
 #define RIGHT_W  380
+#endif
 #define KEY_W    112
 #define BAR_H    10
 
@@ -40,9 +52,15 @@ static const struct {
     const char *name;
     uint32_t caps;
 } s_mem[MEM_COUNT] = {
+#if CONFIG_BOARD_LUCKFOX_LUME
+    [MEM_INTERNAL] = {"RAM", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT},
+    [MEM_PSRAM] = {"This program", 0}, /* resident memory of ehmi */
+    [MEM_STORE] = {"Settings store (file)", 0},
+#else
     [MEM_INTERNAL] = {"Internal RAM", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT},
     [MEM_PSRAM] = {"PSRAM", MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT},
     [MEM_STORE] = {"Settings store (flash)", 0},
+#endif
 };
 
 typedef enum {
@@ -57,8 +75,13 @@ typedef enum {
     DEV_COUNT,
 } dev_t_;
 
+#if CONFIG_BOARD_LUCKFOX_LUME
+static const char *const s_dev_names[DEV_COUNT] = {"Firmware", "System", "Chip", "Storage", "MAC (eth0)",
+                                                    "Uptime",   "LAN",    "EtherCAT"};
+#else
 static const char *const s_dev_names[DEV_COUNT] = {"Firmware", "ESP-IDF", "Chip", "Flash / PSRAM", "MAC",
                                                     "Uptime",   "Wi-Fi",   "EtherCAT"};
+#endif
 
 static EXT_RAM_BSS_ATTR struct {
     lv_obj_t *free[MEM_COUNT], *bar[MEM_COUNT], *detail[MEM_COUNT];
@@ -93,12 +116,57 @@ static void store_show(void)
     hmi_style_color(s_in.bar[MEM_STORE], LV_STYLE_BG_COLOR, HMI_ACCENT, LV_PART_INDICATOR);
 }
 
+#if CONFIG_BOARD_LUCKFOX_LUME
+/* A "VmRSS:   1234 kB" line of /proc/self/status, in bytes; 0 if missing. */
+static size_t proc_status_kb(const char *key, char *threads, size_t tlen)
+{
+    FILE *f = fopen("/proc/self/status", "r");
+    size_t v = 0;
+    if (f == NULL) {
+        return 0;
+    }
+    char line[96];
+    const size_t n = strlen(key);
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, key, n) == 0 && line[n] == ':') {
+            v = (size_t)strtoul(line + n + 1, NULL, 10) * 1024;
+        } else if (threads && strncmp(line, "Threads:", 8) == 0) {
+            snprintf(threads, tlen, "%u", (unsigned)strtoul(line + 8, NULL, 10));
+        }
+    }
+    fclose(f);
+    return v;
+}
+
+static void process_show(void)
+{
+    char thr[12] = "?", now[16], peak[16], total[16], line[96];
+    const size_t rss = proc_status_kb("VmRSS", thr, sizeof(thr));
+    const size_t ram = heap_caps_get_total_size(s_mem[MEM_INTERNAL].caps);
+    fmt_size(rss, now, sizeof(now));
+    fmt_size(ram, total, sizeof(total));
+    fmt_size(proc_status_kb("VmHWM", NULL, 0), peak, sizeof(peak));
+    snprintf(line, sizeof(line), "%s of %s", now, total);
+    hmi_set_text(s_in.free[MEM_PSRAM], line);
+    snprintf(line, sizeof(line), "Peak %s \xC2\xB7 %s threads", peak, thr);
+    hmi_set_text(s_in.detail[MEM_PSRAM], line);
+    lv_bar_set_value(s_in.bar[MEM_PSRAM], ram ? (int)((uint64_t)rss * 100 / ram) : 0, LV_ANIM_OFF);
+    hmi_style_color(s_in.bar[MEM_PSRAM], LV_STYLE_BG_COLOR, HMI_ACCENT, LV_PART_INDICATOR);
+}
+#endif
+
 static void mem_show(mem_t m)
 {
     if (m == MEM_STORE) {
         store_show();
         return;
     }
+#if CONFIG_BOARD_LUCKFOX_LUME
+    if (m == MEM_PSRAM) {
+        process_show();
+        return;
+    }
+#endif
     const uint32_t caps = s_mem[m].caps;
     const size_t total = heap_caps_get_total_size(caps);
     const size_t free_b = heap_caps_get_free_size(caps);
@@ -109,9 +177,14 @@ static void mem_show(mem_t m)
     fmt_size(heap_caps_get_largest_free_block(caps), big, sizeof(big));
     snprintf(line, sizeof(line), "%s free of %s", f, t);
     hmi_set_text(s_in.free[m], line);
+#if CONFIG_BOARD_LUCKFOX_LUME
+    (void)big;
+    snprintf(line, sizeof(line), "Lowest %s since start-up", lo);
+#else
     snprintf(line, sizeof(line), "Lowest %s \xC2\xB7 largest block %s", lo, big);
+#endif
     hmi_set_text(s_in.detail[m], line);
-    const int used = total ? (int)((total - free_b) * 100 / total) : 0;
+    const int used = total ? (int)((uint64_t)(total - free_b) * 100 / total) : 0; /* 32-bit size_t: 43 MB x 100 overflows */
     lv_bar_set_value(s_in.bar[m], used, LV_ANIM_OFF);
     hmi_style_color(s_in.bar[m], LV_STYLE_BG_COLOR, used >= 90 ? HMI_CRITICAL : used >= 75 ? HMI_CAUTION : HMI_ACCENT,
                     LV_PART_INDICATOR);
@@ -132,7 +205,11 @@ static void dev_dynamic(void)
     net_status_t n;
     net_status(&n);
     if (n.state == NET_WIFI_CONNECTED) {
+#if CONFIG_BOARD_LUCKFOX_LUME
+        snprintf(t, sizeof(t), "%u.%u.%u.%u", n.ip[0], n.ip[1], n.ip[2], n.ip[3]);
+#else
         snprintf(t, sizeof(t), "%u.%u.%u.%u \xC2\xB7 %s", n.ip[0], n.ip[1], n.ip[2], n.ip[3], n.ssid);
+#endif
     } else {
         snprintf(t, sizeof(t), "%s", net_state_text(n.state));
     }
@@ -168,9 +245,21 @@ static void dev_static(void)
 #endif
     hmi_set_text(s_in.dev[DEV_CHIP], t);
 
+#if CONFIG_BOARD_LUCKFOX_LUME
+    struct statvfs fs;
+    if (statvfs("/", &fs) == 0) {
+        char fr[16], tot[16];
+        fmt_size((size_t)((uint64_t)fs.f_bavail * fs.f_frsize), fr, sizeof(fr));
+        fmt_size((size_t)((uint64_t)fs.f_blocks * fs.f_frsize), tot, sizeof(tot));
+        snprintf(t, sizeof(t), "%s free of %s", fr, tot);
+    } else {
+        snprintf(t, sizeof(t), "?");
+    }
+#else
     uint32_t flash = 0;
     (void)esp_flash_get_size(NULL, &flash);
     snprintf(t, sizeof(t), "%u MB / %u MB", (unsigned)(flash >> 20), (unsigned)(esp_psram_get_size() >> 20));
+#endif
     hmi_set_text(s_in.dev[DEV_FLASH], t);
 
     uint8_t mac[6] = {0};
@@ -218,8 +307,13 @@ static void mem_card(lv_obj_t *body)
     }
     hmi_spacer(card);
     lv_obj_t *note = hmi_label(card,
+#if CONFIG_BOARD_LUCKFOX_LUME
+                               "RAM: what Linux can still give out (MemAvailable). This program: its resident "
+                               "memory, the peak since start-up and its threads.",
+#else
                                "Lowest: the least that was ever free since start-up. A new block must fit in the "
                                "largest free block. Console: 'mem' adds the stack reserve of each task.",
+#endif
                                HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_width(note, LV_PCT(100));
 }

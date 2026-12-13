@@ -92,6 +92,23 @@ esp_err_t net_ntp_sync_now(void);
 /** "Connected", "Connecting", ... */
 const char *net_state_text(net_wifi_state_t s);
 
+/** The wired LAN port on the Luckfox Lume (luckfox/net/net_lume.c); not implemented on the ESP32-P4,
+ *  which has no LAN besides the EtherCAT port. Read from Linux (sysfs, getifaddrs, /proc/net/route,
+ *  /etc/resolv.conf) at each call; zeros where Linux has nothing. */
+typedef struct {
+    char ifname[16];
+    bool carrier;     /*!< cable plugged in and link up */
+    int speed_mbps;   /*!< 10 / 100 / 1000, 0 = unknown */
+    bool full_duplex;
+    uint8_t mac[6];
+    uint8_t ip[4];
+    uint8_t prefix;   /*!< netmask as a prefix length, e.g. 24 */
+    uint8_t gateway[4];
+    uint8_t dns[4];   /*!< first name server */
+} net_lan_t;
+
+void net_lan_info(net_lan_t *out);
+
 #ifdef __cplusplus
 }
 #endif

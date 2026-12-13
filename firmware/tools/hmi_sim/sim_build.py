@@ -34,11 +34,21 @@ BUILD = os.environ.get("SIM_BUILD", DRIVE + "/esp/build/hmi_sim")
 EXE = os.path.join(BUILD, "hmi_sim.exe")
 
 
+def fw_config():
+    cfg = os.path.join(FW_BUILD, "config", "sdkconfig.h")
+    return open(cfg).read() if os.path.isfile(cfg) else ""
+
+
+# The Luckfox Lume (Linux port): FW_BUILD=<repo>/luckfox, whose config/ holds sdkconfig.h and lume_config.h.
+LUME = "CONFIG_BOARD_LUCKFOX_LUME 1" in fw_config()
+
+
 def screen_size():
     """The HMI's size for the firmware build's board (components/board/include/board_lcd_res.h)."""
-    cfg = os.path.join(FW_BUILD, "config", "sdkconfig.h")
-    if os.path.isfile(cfg) and "CONFIG_BOARD_WAVESHARE_P4_DEVKIT_101 1" in open(cfg).read():
+    if "CONFIG_BOARD_WAVESHARE_P4_DEVKIT_101 1" in fw_config():
         return 1280, 800  # 800x1280 panel shown landscape
+    if LUME:
+        return 1280, 720  # LUME_UI_H_RES x LUME_UI_V_RES (luckfox/config/lume_config.h)
     return 1024, 600
 
 
@@ -63,7 +73,7 @@ INCLUDES = [
     os.path.join(FW, "components", "board", "include"),  # board_lcd_res.h (after include/: the stand-ins win)
     LVGL,
     os.path.join(LVGL, "src"),
-]
+] + ([os.path.join(FW_BUILD, "config")] if LUME else [])  # lume_config.h (last: the stand-in sdkconfig.h wins)
 DEFINES = [
     "LV_CONF_KCONFIG_EXTERNAL_INCLUDE=<sdkconfig.h>",
     "_CRT_SECURE_NO_WARNINGS",

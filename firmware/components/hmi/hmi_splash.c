@@ -14,6 +14,7 @@
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
+#include "esp_idf_version.h"
 #include "hmi_internal.h"
 #include "machine_alarm.h"
 #include "machine_clock.h"
@@ -56,16 +57,25 @@ static line_state_t l_chip(char *t, size_t len)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
+#if CONFIG_BOARD_LUCKFOX_LUME
+    snprintf(t, len, "Allwinner T153 \xC2\xB7 %d x Cortex-A7 \xC2\xB7 %s", chip.cores, esp_get_idf_version());
+#else
     snprintf(t, len, "ESP32-P4 v%d.%d \xC2\xB7 %d MHz", chip.revision / 100, chip.revision % 100,
              CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+#endif
     return ST_OK;
 }
 
 static line_state_t l_memory(char *t, size_t len)
 {
+#if CONFIG_BOARD_LUCKFOX_LUME
+    snprintf(t, len, "%u MB of %u MB RAM free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_8BIT) >> 20),
+             (unsigned)(heap_caps_get_total_size(MALLOC_CAP_8BIT) >> 20));
+#else
     snprintf(t, len, "%u KB RAM \xC2\xB7 %u MB PSRAM free",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >> 20));
+#endif
     return ST_OK;
 }
 
