@@ -2,13 +2,14 @@
 
 Thư mục `luckfox/` (2026-12-12) chạy **General App** của EthercatHMI trên Luckfox Lume như một chương trình Linux (`ehmi`). Mã nguồn vẫn là `firmware/components` (hmi, ecat, machine, app_core, SOEM) dùng chung với ESP32-P4. `luckfox/` chỉ thêm lớp thay thế cho ESP-IDF/FreeRTOS và phần board.
 
-**Trạng thái (2026-12-13):** build sạch trong container (0 cảnh báo) và chạy trên board của người dùng, không có slave. Từ 2026-12-13 ehmi là chương trình duy nhất trên màn hình: demo LVGL của Luckfox đã bị xoá, `S90ehmi` chạy ehmi lúc boot:
+**Trạng thái (2026-12-13):** build sạch trong container (0 cảnh báo) và chạy trên board của người dùng. Từ 2026-12-13 ehmi là chương trình duy nhất trên màn hình: demo LVGL của Luckfox đã bị xoá, `S90ehmi` chạy ehmi lúc boot:
 - HMI lên sau 0,8 s.
 - Hướng xoay 270° và cảm ứng đúng: người dùng tự bấm qua Settings, Display, Network, System info; kéo thanh trượt màu được.
 - CPU core0 1–8 %, LVGL 1–5 khung/s khi chạm.
 - RAM: 36 MB trống trên 79 MB, `ehmi` chiếm khoảng 6,4 MB (đỉnh 8 MB), 10 thread.
+- EtherCAT với một slave thật (CL3B-EC507 trên `eth1`, 2026-12-13): Scan → Accept trên HMI, remap PDO, OP với WKC 3/3. Số đo ở mục 5, "SOEM trong Linux và trên E907 với cùng một slave". Servo chưa bật, chưa chạy trục.
 
-Chưa kiểm: đèn nền, EtherCAT với slave, thời gian thực. Các mục ghi "chưa kiểm" bên dưới vẫn là việc cần làm.
+Chưa kiểm: đèn nền, chạy trục, SDO từ Settings › Servo. Các mục ghi "chưa kiểm" bên dưới vẫn là việc cần làm.
 
 ## 1. Phần cứng
 
@@ -158,9 +159,27 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
   - bài `run 2000` của bước 1 vẫn đạt: 2000/2000, RTT 10,8–14,2 µs, chu kỳ 999,6–1001,3 µs.
 - Bộ nhớ: `.text` 213 KB, `.bss` 68 KB (context SOEM 54 KB), nằm trong `e907_dram`.
 
+### SOEM trong Linux và trên E907 với cùng một slave (2026-12-13)
+
+Một CL3B-EC507 trên `eth1`, servo tắt. "Tải" = 4 × `dd` cộng một vòng `ls -R /usr` (load 3–4) trong 60 s (Linux) hoặc 10 s (E907).
+
+| | `ehmi` trong Linux (`ecat` `SCHED_FIFO` trên CPU 3) | E907 (`run 10000`) |
+|---|---|---|
+| Lên bus | Accept → OP 50 ms, WKC 3/3 | `scan` 6 ms, slave ở PRE-OP |
+| RTT không tải | min 136, tb 140, max 170–320 µs | (loopback) 10,9–14,0 µs |
+| RTT có tải | tb 200, max 1087 µs | 12,9 / 15,4 / 19,6 µs |
+| Thức dậy trễ / chu kỳ | không tải ≤ 54 µs; có tải ≤ 210 µs | chu kỳ 998,96–1001,83 µs |
+| WKC sai / trễ chu kỳ | 0 / 2 trong 60000 chu kỳ | 0 / 0, 10000/10000 khung |
+
+- Với Profile Position, giới hạn cứng là watchdog SM của driver (khoảng 100 ms) và 3 chu kỳ WKC sai liên tiếp; Linux vẫn cách xa cả hai. E907 chỉ cần khi cần jitter µs (CSP/DC) hoặc muốn bus giữ OP khi `ehmi` khởi động lại.
+- Ngắt `eth1` mặc định ở CPU 0. Chuyển sang CPU 3 (`echo 8 > /proc/irq/58/smp_affinity`) chỉ giảm RTT max có tải từ 1087 xuống 722 µs; RTT không tải vẫn khoảng 140 µs (đường đi của stmmac và raw socket). Chưa áp dụng.
+- Trên E907: `scan` chạy ngay sau `phy on` thì trả -1, vì link với slave cần khoảng 3 s sau khi PHY ra khỏi reset (`test_loopback.sh "wait 4" "scan" ...`). Firmware thật phải chờ link trước khi quét.
+- **Lỗi đã sửa (2026-12-13):** trong Linux, vòng `ecat` chạy khoảng 6400 chu kỳ/s thay vì 1000 và "wake late" in ra số âm. `app_core.c` tính hạn theo `esp_timer_get_time()` (tính từ lúc `ehmi` chạy), còn `osal_monotonic_sleep()` của SOEM Linux ngủ tới hạn tuyệt đối của `CLOCK_MONOTONIC` (tính từ lúc boot), nên hạn luôn ở quá khứ. `luckfox/soem/osal.c` giờ dùng mốc của `esp_timer` như port ESP (`esp_timer_epoch_us()`, LUME-PORT PATCH).
+- Mỗi lần master dừng khi bus ở OP, driver báo 0x821B; `ehmi` tự xoá khi đứng yên (khoảng 10 s), như trên ESP.
+
 ### Bước tiếp theo
 
-1. Thử với slave thật: cắm slave vào cổng `eth1`, rồi `scan`. Dây LAN đã sang `eth0` (2026-12-13).
+1. ~~Thử với slave thật~~ (2026-12-13, xem trên).
 2. Vòng PDO 1 ms trên E907: đưa bus lên OP, kiểm WKC. Sau đó chuyển `ecat_axis`, `ecat_io`, so topology và SDO (hook R1EC, remap PDO của driver) sang E907.
 3. Phía Linux: thay các lệnh gọi ecat bằng proxy qua RPMsg (snapshot trạng thái khoảng 50 Hz, lệnh từ HMI).
 4. Giao GMAC1 hẳn cho E907: tắt `gmac1` trong device tree của Linux. Khi đó E907 tự bật clock, chân và reset PHY. PHY tự đàm phán 100 full với slave nên không cần MDIO.
@@ -168,7 +187,7 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 ## 6. Việc còn lại (theo thứ tự)
 
 1. ~~Build lần đầu~~, ~~ảnh, hướng xoay, cảm ứng, RAM~~ (2026-12-13). Còn: đèn nền (`/sys/class/backlight`, Settings › Display), FPS khi cuộn (`ehmi-cmd cpu 10`). ~~Cài `S90ehmi`, xoá demo~~ (2026-12-13).
-2. EtherCAT: `selftest`, rồi bus thật (topology, OP, WKC), đo `ecat_mon` trên kernel thường; nếu jitter lớn thì thử `linux-5.10-rt`.
+2. EtherCAT: ~~bus thật (topology, OP, WKC), đo `ecat_mon` trên kernel thường~~ (2026-12-13, mục 5). Còn: servo on, jog, PP, homing, SDO từ Settings › Servo; `selftest`.
 3. G2D nếu xoay bằng CPU tốn nhiều.
 4. Machine store trên UBIFS: thời gian `store test`, mất điện khi đang lưu.
 5. Màn khác (4,3/5/7"): một bộ thông số panel trong device tree cho mỗi màn, và `LUME_UI_*`.

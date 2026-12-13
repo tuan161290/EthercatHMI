@@ -9,6 +9,7 @@
 # and read /tmp/e907_test.log afterwards. Commands go to the E907 one by one
 # (default: "run 10000" "regs"); "bmcr <hex>" writes PHY 2's BMCR from Linux
 # instead (0x6100 = loopback 100 full, 0x4140 = loopback 1000 full).
+# "wait <s>" sleeps first: after "phy on" the link to a real slave needs about 3 s.
 # Everything is restored at the end; a fallback brings eth1 up whatever happens.
 [ $# -eq 0 ] && set -- "bmcr 0x6100" "run 10000" "regs"
 LOG=/tmp/e907_test.log
@@ -19,7 +20,7 @@ exec >$LOG 2>&1
 echo "== $(date): $*"
 
 T=60
-for c in "$@"; do case "$c" in run*) n=${c#run}; T=$((T + ${n:-10000} / 1000 + 2));; scan) T=$((T + 8));; esac; done
+for c in "$@"; do case "$c" in wait*) T=$((T + ${c#wait })) ;; run*) n=${c#run}; T=$((T + ${n:-10000} / 1000 + 2));; scan) T=$((T + 8));; esac; done
 ( sleep $((T + 30)); ip link set eth1 up; echo "fallback: eth1 up" ) &
 FB=$!
 # LOAD=1: keep the four A7 cores and the DRAM busy while the E907 runs
@@ -60,6 +61,10 @@ for c in "$@"; do
         phytool write eth0/2/0 ${c#bmcr }
         sleep 1
         echo "phy2 bmcr $(phytool read eth0/2/0) bmsr $(phytool read eth0/2/1)"
+        ;;
+    wait*)
+        # Linux side: give the PHY time to bring the link up (about 3 s after its reset)
+        sleep ${c#wait }
         ;;
     run*)
         n=${c#run}; n=${n:-10000}

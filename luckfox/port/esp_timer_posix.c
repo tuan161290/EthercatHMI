@@ -42,6 +42,12 @@ int64_t esp_timer_get_time(void)
     return now - s_t0;
 }
 
+int64_t esp_timer_epoch_us(void)
+{
+    (void)esp_timer_get_time(); /* sets s_t0 on the first call */
+    return s_t0;
+}
+
 static void unlink_timer(struct esp_timer *t)
 {
     for (struct esp_timer **pp = &s_armed; *pp; pp = &(*pp)->next) {

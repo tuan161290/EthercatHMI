@@ -2,10 +2,23 @@
  * This software is dual-licensed under GPLv3 and a commercial
  * license. See the file LICENSE.md distributed with this software for
  * full license information.
+ *
+ * Copy of SOEM's upstream osal/linux/osal.c with one change, marked LUME-PORT PATCH:
+ * ec_timet is on the esp_timer_get_time() base (time since ehmi started), as in the ESP
+ * port, because app_core.c sleeps to deadlines it computes from esp_timer_get_time().
  */
 #include <osal.h>
 #include <stdlib.h>
 #include <string.h>
+#include "esp_timer.h"
+
+/* LUME-PORT PATCH: CLOCK_MONOTONIC at esp_timer_get_time() == 0, in us */
+static void shift(ec_timet *ts, int64_t us)
+{
+   int64_t ns = (int64_t)ts->tv_sec * 1000000000LL + ts->tv_nsec + us * 1000LL;
+   ts->tv_sec = (time_t)(ns / 1000000000LL);
+   ts->tv_nsec = (long)(ns % 1000000000LL);
+}
 
 /* Returns time from some unspecified moment in past,
  * strictly increasing, used for time intervals measurement. */
@@ -16,6 +29,7 @@ void osal_get_monotonic_time(ec_timet *ts)
     * If this function preempts timeadjust and it uses vpage it live-locks.
     * Also when using XENOMAI, only clock_gettime is RT safe */
    clock_gettime(CLOCK_MONOTONIC, ts);
+   shift(ts, -esp_timer_epoch_us()); /* LUME-PORT PATCH */
 }
 
 ec_timet osal_current_time(void)
@@ -65,7 +79,9 @@ int osal_usleep(uint32 usec)
 int osal_monotonic_sleep(ec_timet *ts)
 {
    int result;
-   result = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, ts, NULL);
+   ec_timet abs = *ts;
+   shift(&abs, esp_timer_epoch_us()); /* LUME-PORT PATCH */
+   result = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &abs, NULL);
    return result == 0 ? 0 : -1;
 }
 
