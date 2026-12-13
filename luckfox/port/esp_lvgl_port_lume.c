@@ -4,6 +4,7 @@
  *
  * LVGL renders strips (partial mode, as on the ESP boards) into one draw buffer; each strip goes
  * into the board's picture copy and the frame is shown after the last strip (board_display_lume.c).
+ * The colour format is LVGL's default: XRGB8888 on the Lume (luckfox/tools/gen_sdkconfig.py).
  */
 
 #define _GNU_SOURCE
@@ -114,13 +115,13 @@ lv_display_t *lvgl_port_add_disp_dsi(const lvgl_port_display_cfg_t *disp_cfg,
     lvgl_port_lock(0);
     lv_display_t *disp = lv_display_create(BOARD_UI_H_RES, BOARD_UI_V_RES);
     if (disp) {
-        const uint32_t size = (uint32_t)BOARD_UI_H_RES * DRAW_BUF_LINES * 2;
+        const uint32_t size = (uint32_t)BOARD_UI_H_RES * DRAW_BUF_LINES * (LV_COLOR_DEPTH / 8);
         s_draw_buf = aligned_alloc(64, size);
         if (s_draw_buf == NULL) {
             lv_display_delete(disp);
             disp = NULL;
         } else {
-            lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+            lv_display_set_color_format(disp, LV_COLOR_FORMAT_DEFAULT);
             lv_display_set_buffers(disp, s_draw_buf, NULL, size, LV_DISPLAY_RENDER_MODE_PARTIAL);
             lv_display_set_flush_cb(disp, flush_cb);
         }

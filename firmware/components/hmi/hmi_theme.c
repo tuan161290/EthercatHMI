@@ -61,7 +61,7 @@ void hmi_theme_init(void)
 {
     lv_style_init(&hmi_st_card);
     lv_style_set_bg_color(&hmi_st_card, HMI_C(HMI_WHITE));
-    lv_style_set_bg_opa(&hmi_st_card, LV_OPA_COVER);
+    lv_style_set_bg_opa(&hmi_st_card, HMI_CARD_OPA); /* 80 % on the background gradient */
     lv_style_set_radius(&hmi_st_card, 8);
     lv_style_set_border_width(&hmi_st_card, 1);
     lv_style_set_border_color(&hmi_st_card, lv_color_black());

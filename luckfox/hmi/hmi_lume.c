@@ -9,7 +9,7 @@
  * The frame rate and the longest refresh are counted as in hmi_cpu.c.
  *
  * hmi_present_front(): the picture as the screen shows it, for the console 'screenshot'
- * (hmi_screenshot.c prints BOARD_LCD_H_RES x BOARD_LCD_V_RES RGB565, which is the Lume's picture).
+ * (hmi_screenshot.c prints BOARD_LCD_H_RES x BOARD_LCD_V_RES XRGB8888 pixels, the Lume's picture).
  */
 
 #include <dirent.h>

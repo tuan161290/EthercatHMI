@@ -523,7 +523,7 @@ static void nav_select(hmi_page_t page)
     for (int i = 0; i < HMI_PAGE_COUNT; i++) {
         nav_item_t *it = &s_nav[i];
         bool sel = i == (int)page;
-        lv_obj_set_style_bg_opa(it->obj, sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(it->obj, sel ? HMI_CARD_OPA : LV_OPA_TRANSP, 0); /* selected: like a card */
         hmi_icon_set_color(it->icon, sel ? HMI_ACCENT : HMI_TEXT);
         lv_obj_set_style_text_font(it->label, hmi_font(NAV_LABEL_PX, sel ? HMI_SEMIBOLD : HMI_REGULAR), 0);
         lv_obj_set_style_text_color(it->label, HMI_C(sel ? HMI_ACCENT : HMI_TEXT_2), 0);
@@ -679,15 +679,34 @@ bool hmi_open_page(const char *name)
     return true;
 }
 
+/* Background gradient (HMI_BG_GRADIENT_ON, hmi_internal.h): diagonal from the top left to the bottom
+ * right through three soft tints, all about as dark as HMI_BG so the cards keep their contrast. */
+#if HMI_BG_GRADIENT_ON
+#define HMI_BG_GRAD_A 0xD3E2D9u /* top left: green, a hint of the accent */
+#define HMI_BG_GRAD_B 0xCDD5DEu /* middle: cool blue grey */
+#define HMI_BG_GRAD_C 0xDAD1D8u /* bottom right: warm rose grey */
+static lv_grad_dsc_t s_bg_grad;
+#endif
+
 void hmi_shell_create(void)
 {
-    /* Bottom layer: one solid grey under title bar, rail and page (user, 2026-10-10: no gradient,
-     * no dithering). Cards are white on it, controls sit on the cards. */
+    /* Bottom layer under title bar, rail and page: one solid grey (user, 2026-10-10: no gradient,
+     * no dithering), or the gradient above. Cards are white on it, controls sit on the cards. */
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
     lv_obj_set_scrollable(scr, false);
     lv_obj_set_style_bg_color(scr, HMI_C(HMI_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+#if HMI_BG_GRADIENT_ON
+    static const uint32_t stops[3] = {HMI_BG_GRAD_A, HMI_BG_GRAD_B, HMI_BG_GRAD_C};
+    lv_color_t c[3];
+    for (int i = 0; i < 3; i++) {
+        c[i] = HMI_C(stops[i]);
+    }
+    lv_grad_init_stops(&s_bg_grad, c, NULL, NULL, 3);
+    lv_grad_linear_init(&s_bg_grad, LV_GRAD_LEFT, LV_GRAD_TOP, LV_GRAD_RIGHT, LV_GRAD_BOTTOM, LV_GRAD_EXTEND_PAD);
+    lv_obj_set_style_bg_grad(scr, &s_bg_grad, 0);
+#endif
 
     title_bar_create(scr);
     rail_create(scr);

@@ -3,11 +3,12 @@
  * i.e. exactly what the panel shows (dialogs and the colour balance included), as text lines that
  * tools/screenshot.py turns into a PNG. Lets the HMI be checked without a camera.
  *
- * The frame is compressed with PackBits on RGB565 pixels (the flat Fluent theme packs about
- * 5-10x), then printed in base64 lines. Each line is one printf, so log lines of other tasks
+ * The frame is compressed with PackBits on whole pixels (the flat Fluent theme packs about
+ * 5-10x), then printed in base64 lines. Pixels are RGB565, or XRGB8888 in builds that render
+ * 32-bit (Luckfox Lume); the begin line names the format. Each line is one printf, so log lines of other tasks
  * fall between lines, never inside one; the tool ignores them.
  *
- *   @SNAP begin <width> <height> rgb565 packbits <bytes>
+ *   @SNAP begin <width> <height> rgb565|xrgb8888 packbits <bytes> rot <deg>
  *   @S <offset hex> <base64 of up to 48 bytes>
  *   @SNAP end <bytes> <adler32 hex>
  *
@@ -24,6 +25,22 @@
 
 #define LINE_BYTES 48 /* 64 base64 characters */
 
+#if LV_COLOR_DEPTH == 32
+typedef uint32_t px_t;
+#define PX_FORMAT "xrgb8888"
+#else
+typedef uint16_t px_t;
+#define PX_FORMAT "rgb565"
+#endif
+
+static size_t put_px(uint8_t *out, px_t v)
+{
+    for (size_t k = 0; k < sizeof(px_t); k++) {
+        out[k] = (uint8_t)(v >> (8 * k)); /* little endian, as in the frame buffer */
+    }
+    return sizeof(px_t);
+}
+
 static esp_lcd_panel_handle_t s_panel;
 
 void hmi_screenshot_init(esp_lcd_panel_handle_t panel)
@@ -31,7 +48,7 @@ void hmi_screenshot_init(esp_lcd_panel_handle_t panel)
     s_panel = panel;
 }
 
-static size_t pack(const uint16_t *px, size_t n, uint8_t *out)
+static size_t pack(const px_t *px, size_t n, uint8_t *out)
 {
     size_t i = 0, o = 0;
     while (i < n) {
@@ -41,8 +58,7 @@ static size_t pack(const uint16_t *px, size_t n, uint8_t *out)
         }
         if (run >= 2) {
             out[o++] = (uint8_t)(run + 126);
-            out[o++] = (uint8_t)px[i];
-            out[o++] = (uint8_t)(px[i] >> 8);
+            o += put_px(out + o, px[i]);
             i += run;
             continue;
         }
@@ -53,8 +69,7 @@ static size_t pack(const uint16_t *px, size_t n, uint8_t *out)
         }
         out[o++] = (uint8_t)(lit - 1);
         for (size_t k = 0; k < lit; k++) {
-            out[o++] = (uint8_t)px[i + k];
-            out[o++] = (uint8_t)(px[i + k] >> 8);
+            o += put_px(out + o, px[i + k]);
         }
         i += lit;
     }
@@ -106,7 +121,7 @@ void hmi_screenshot_print(void)
         return;
     }
     const size_t n = (size_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES;
-    uint8_t *buf = heap_caps_malloc(n * 2 + n / 128 + 16, MALLOC_CAP_SPIRAM); /* worst case: all literals */
+    uint8_t *buf = heap_caps_malloc(n * sizeof(px_t) + n / 128 + 16, MALLOC_CAP_SPIRAM); /* worst case: all literals */
     if (buf == NULL) {
         printf("Out of PSRAM for the screenshot.\n");
         return;
@@ -114,7 +129,7 @@ void hmi_screenshot_print(void)
 
     /* The LVGL lock keeps the frame still; DMA2D wrote it, so drop stale cache lines first. */
     lvgl_port_lock(0);
-    const esp_err_t sync = esp_cache_msync(fb, n * 2, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+    const esp_err_t sync = esp_cache_msync(fb, n * sizeof(px_t), ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
     const size_t len = pack(fb, n, buf);
     lvgl_port_unlock();
     if (sync != ESP_OK) {
@@ -122,7 +137,7 @@ void hmi_screenshot_print(void)
     }
 
     /* The frame buffer as the panel is wired; "rot" tells tools/screenshot.py how LVGL turned it. */
-    printf("@SNAP begin %d %d rgb565 packbits %u rot %d\n", BOARD_LCD_H_RES, BOARD_LCD_V_RES, (unsigned)len,
+    printf("@SNAP begin %d %d " PX_FORMAT " packbits %u rot %d\n", BOARD_LCD_H_RES, BOARD_LCD_V_RES, (unsigned)len,
            BOARD_LCD_ROTATION);
     char line[LINE_BYTES / 3 * 4 + 1];
     for (size_t off = 0; off < len; off += LINE_BYTES) {

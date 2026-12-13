@@ -237,6 +237,7 @@ static lv_obj_t *modal_open(int32_t w, lv_obj_t **card)
     lv_obj_set_style_bg_color(ov, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ov, LV_OPA_30, 0);
     *card = hmi_card(ov, 20, 24, 8);
+    lv_obj_set_style_bg_opa(*card, LV_OPA_COVER, 0); /* a dialog stays opaque over the page */
     lv_obj_set_width(*card, w);
     lv_obj_set_style_pad_bottom(*card, 24, 0);
     lv_obj_center(*card);
@@ -600,6 +601,7 @@ void hmi_text_input(const char *title, const char *hint, const char *initial, bo
     lv_obj_add_event_cb(t->ov, free_user_data_cb, LV_EVENT_DELETE, t);
 
     lv_obj_t *card = hmi_card(t->ov, 20, 24, 8);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0); /* opaque over the page */
     lv_obj_set_width(card, TI_CARD_W);
     lv_obj_set_style_pad_bottom(card, 20, 0);
     lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 16);
@@ -903,6 +905,7 @@ lv_obj_t *hmi_dropdown(lv_obj_t *parent, int32_t w, const char *options, int sel
     lv_obj_t *list = lv_dropdown_get_list(dd);
     lv_obj_remove_style_all(list);
     lv_obj_add_style(list, &hmi_st_card, 0);
+    lv_obj_set_style_bg_opa(list, LV_OPA_COVER, 0); /* drops over other controls: opaque */
     lv_obj_set_style_pad_ver(list, line_space / 2 + 4, 0);
     lv_obj_set_style_pad_hor(list, 14, 0);
     lv_obj_set_style_max_height(list, DD_ROW_H * DD_MAX_ROWS + 8, 0);

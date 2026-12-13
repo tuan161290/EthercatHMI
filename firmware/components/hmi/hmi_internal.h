@@ -28,6 +28,17 @@
 /* Three layers, as in Windows 11: solid grey background, white cards, controls (docs/HMI_THEME.md 2). */
 #define HMI_BG            (0x010101u * ((CONFIG_HMI_BG_LEVEL * 255 + 50) / 100)) /* 80 %: #CCCCCC */
 #define HMI_CONTROL       0xFBFBFB /* text field fill, one step off the white card */
+/* Background gradient instead of the solid grey (CONFIG_HMI_BG_GRADIENT, Luckfox Lume only; user,
+ * 2026-12-13): only with 32-bit rendering (an RGB565 gradient bands; the dithered one of 2026-10-10
+ * flickered on the ESP panel). On it the cards are white at 80 %, so the gradient shows through
+ * (user, 2026-12-13); dialogs and drop-down lists stay opaque. */
+#define HMI_BG_GRADIENT_ON (CONFIG_HMI_BG_GRADIENT && LV_COLOR_DEPTH == 32 && LV_USE_DRAW_SW_COMPLEX_GRADIENTS && \
+                            LV_GRADIENT_MAX_STOPS >= 3)
+#if HMI_BG_GRADIENT_ON
+#define HMI_CARD_OPA      LV_OPA_80
+#else
+#define HMI_CARD_OPA      LV_OPA_COVER
+#endif
 /* Buttons have the Windows 11 shape (thin stroke, 1 px darker bottom edge, flat while pressed) with
  * a light tint of the accent instead of near-white, so nobody takes one for a card (user,
  * 2026-12-04; a grey key with a 3 px edge looked old-fashioned). */

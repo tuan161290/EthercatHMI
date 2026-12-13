@@ -8,7 +8,8 @@
  *
  * The HMI lays out a landscape picture (BOARD_UI_*, 1280x720 for the 9-DSI-TOUCH-B); the panel is
  * 720x1280 portrait. LVGL renders strips (partial mode, as on the ESP boards, so hmi_display.c's
- * colour balance works unchanged) into a whole RGB565 copy of the picture (the "shadow"). At the end
+ * colour balance works unchanged) into a whole copy of the picture (the "shadow", in LVGL's colour
+ * format: XRGB8888 on the Lume since 2026-12-13, so it is the 32 bpp frame buffer's own pixel). At the end
  * of a frame the changed areas, and those of the frame before (the hidden page lacks them), are turned
  * by LUME_PANEL_ROTATION and converted to the frame buffer's format in the hidden page; then the
  * display pans to it, so a frame is never shown half drawn (the same idea as hmi_present.c with the PPA).
@@ -64,8 +65,10 @@ static struct {
     int pages;     /* 1 or 2 */
     int front;     /* page on the screen */
     int rot;       /* 0, 90, 180, 270 (clockwise, picture -> panel) */
-    uint32_t *lut; /* RGB565 -> frame buffer pixel (4-byte formats) */
-    uint16_t *shadow;
+    uint32_t *lut;  /* RGB565 -> frame buffer pixel (16-bit LVGL, 4-byte frame buffer) */
+    bool fb_xrgb;   /* 4-byte frame buffer laid out as XRGB8888: pixels are copied as they are */
+    uint32_t alpha; /* the frame buffer's alpha field, all ones (opaque) */
+    lume_px_t *shadow;
     rect_t cur[MAX_AREAS], prev[MAX_AREAS];
     int n_cur, n_prev;
     char backlight[160]; /* /sys/class/backlight/<name> */
@@ -98,16 +101,46 @@ static bool lut_build(void)
     if (s_fb.bpp != 4) {
         return true;
     }
+    s_fb.alpha = s_fb.var.transp.length ? ((1u << s_fb.var.transp.length) - 1) << s_fb.var.transp.offset : 0;
+    s_fb.fb_xrgb = s_fb.var.red.offset == 16 && s_fb.var.red.length == 8 && s_fb.var.green.offset == 8 &&
+                   s_fb.var.green.length == 8 && s_fb.var.blue.offset == 0 && s_fb.var.blue.length == 8;
+#if LV_COLOR_DEPTH == 32
+    return true; /* other 4-byte layouts are converted pixel by pixel (fb_pixel()) */
+#else
     s_fb.lut = malloc(65536 * sizeof(uint32_t));
     if (s_fb.lut == NULL) {
         return false;
     }
-    const uint32_t alpha = s_fb.var.transp.length ? ((1u << s_fb.var.transp.length) - 1) << s_fb.var.transp.offset : 0;
     for (uint32_t c = 0; c < 65536; c++) {
         s_fb.lut[c] = channel(c >> 11, 5, &s_fb.var.red) | channel((c >> 5) & 0x3F, 6, &s_fb.var.green) |
-                      channel(c & 0x1F, 5, &s_fb.var.blue) | alpha;
+                      channel(c & 0x1F, 5, &s_fb.var.blue) | s_fb.alpha;
     }
     return true;
+#endif
+}
+
+/* One picture pixel as the frame buffer wants it (4-byte frame buffer). */
+static inline uint32_t fb_pixel(lume_px_t c)
+{
+#if LV_COLOR_DEPTH == 32
+    if (s_fb.fb_xrgb) {
+        return (c & 0xFFFFFFu) | s_fb.alpha;
+    }
+    return channel((c >> 16) & 0xFF, 8, &s_fb.var.red) | channel((c >> 8) & 0xFF, 8, &s_fb.var.green) |
+           channel(c & 0xFF, 8, &s_fb.var.blue) | s_fb.alpha;
+#else
+    return s_fb.lut[c];
+#endif
+}
+
+/* One picture pixel for a 2-byte (RGB565) frame buffer. */
+static inline uint16_t fb_pixel16(lume_px_t c)
+{
+#if LV_COLOR_DEPTH == 32
+    return (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
+#else
+    return c;
+#endif
 }
 
 static void backlight_find(void)
@@ -186,13 +219,14 @@ esp_err_t board_lcd_init(board_lcd_panel_t panel, board_lcd_t *out)
     }
     s_fb.front = s_fb.pages == 2 && s_fb.var.yoffset >= ph ? 1 : 0;
     memset(s_fb.mem, 0, s_fb.mem_len);
-    s_fb.shadow = calloc((size_t)UI_W * UI_H, sizeof(uint16_t));
+    s_fb.shadow = calloc((size_t)UI_W * UI_H, sizeof(lume_px_t));
     if (s_fb.shadow == NULL || !lut_build()) {
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(TAG, "%s %ux%u %u bpp (R%u/%u G%u/%u B%u/%u), %d page(s), HMI %dx%d turned %d deg", dev, pw, ph,
-             s_fb.var.bits_per_pixel, s_fb.var.red.offset, s_fb.var.red.length, s_fb.var.green.offset,
-             s_fb.var.green.length, s_fb.var.blue.offset, s_fb.var.blue.length, s_fb.pages, UI_W, UI_H, s_fb.rot);
+    ESP_LOGI(TAG, "%s %ux%u %u bpp (R%u/%u G%u/%u B%u/%u), %d page(s), HMI %dx%d %d bpp turned %d deg", dev, pw,
+             ph, s_fb.var.bits_per_pixel, s_fb.var.red.offset, s_fb.var.red.length, s_fb.var.green.offset,
+             s_fb.var.green.length, s_fb.var.blue.offset, s_fb.var.blue.length, s_fb.pages, UI_W, UI_H,
+             LV_COLOR_DEPTH, s_fb.rot);
     if (s_fb.pages == 1) {
         ESP_LOGW(TAG, "one frame buffer page: the picture may tear while it changes");
     }
@@ -226,7 +260,7 @@ esp_err_t board_lcd_backlight_set(int percent)
 
 /* ---- present ---- */
 
-uint16_t *lume_present_shadow(void)
+lume_px_t *lume_present_shadow(void)
 {
     return s_fb.shadow;
 }
@@ -249,9 +283,9 @@ void lume_present_strip(const lv_area_t *a, const uint8_t *px)
         return;
     }
     const int32_t w = lv_area_get_width(a);
-    const size_t n = (size_t)(r.x2 - r.x1 + 1) * 2;
+    const size_t n = (size_t)(r.x2 - r.x1 + 1) * sizeof(lume_px_t);
     for (int32_t y = r.y1; y <= r.y2; y++) {
-        const uint8_t *src = px + ((size_t)(y - a->y1) * w + (r.x1 - a->x1)) * 2;
+        const uint8_t *src = px + ((size_t)(y - a->y1) * w + (r.x1 - a->x1)) * sizeof(lume_px_t);
         memcpy(s_fb.shadow + (size_t)y * UI_W + r.x1, src, n);
     }
     add_area(s_fb.cur, &s_fb.n_cur, r);
@@ -285,11 +319,11 @@ static void draw(rect_t r, int page)
             case 270: x = UI_W - 1 - py; y = px; break;
             default: x = px; y = py; break;
             }
-            const uint16_t c = s_fb.shadow[(size_t)y * UI_W + x];
+            const lume_px_t c = s_fb.shadow[(size_t)y * UI_W + x];
             if (s_fb.bpp == 4) {
-                ((uint32_t *)row)[px] = s_fb.lut[c];
+                ((uint32_t *)row)[px] = fb_pixel(c);
             } else {
-                ((uint16_t *)row)[px] = c;
+                ((uint16_t *)row)[px] = fb_pixel16(c);
             }
         }
     }

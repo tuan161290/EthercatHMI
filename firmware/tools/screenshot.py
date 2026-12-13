@@ -47,23 +47,31 @@ class SavedOutput:
         return part
 
 
-def unpack(data, n_pixels):
-    """PackBits on 16-bit little-endian pixels, see hmi_screenshot.c."""
+def unpack(data, n_pixels, ps=2):
+    """PackBits on little-endian pixels of `ps` bytes (2: rgb565, 4: xrgb8888), see hmi_screenshot.c."""
     out = bytearray()
     i = 0
     while i < len(data):
         c = data[i]
         i += 1
         if c < 128:
-            k = (c + 1) * 2
+            k = (c + 1) * ps
             out += data[i:i + k]
             i += k
         else:
-            out += data[i:i + 2] * (c - 126)
-            i += 2
-    if len(out) != n_pixels * 2:
-        raise ValueError("decoded %d bytes, expected %d" % (len(out), n_pixels * 2))
+            out += data[i:i + ps] * (c - 126)
+            i += ps
+    if len(out) != n_pixels * ps:
+        raise ValueError("decoded %d bytes, expected %d" % (len(out), n_pixels * ps))
     return out
+
+
+def xrgb8888_to_rgb(raw):
+    rgb = bytearray(len(raw) // 4 * 3)
+    rgb[0::3] = raw[2::4]
+    rgb[1::3] = raw[1::4]
+    rgb[2::3] = raw[0::4]
+    return rgb
 
 
 def rgb565_to_rgb(raw):
@@ -81,9 +89,10 @@ def rgb565_to_rgb(raw):
 def unrotate(raw, w, h, rot):
     """The panel's frame buffer (w x h) back to the HMI's view (h x w). LVGL places the HMI's point
     (x, y) at (y, h - 1 - x) for 90 degrees and at (w - 1 - y, x) for 270 (lv_display_rotate_area)."""
-    src = memoryview(bytes(raw)).cast("H")
+    t = "H" if len(raw) == 2 * w * h else "I"
+    src = memoryview(bytes(raw)).cast(t)
     out = bytearray(len(raw))
-    dst = memoryview(out).cast("H")
+    dst = memoryview(out).cast(t)
     lw, lh = h, w
     for y in range(lh):
         for x in range(lw):
@@ -105,7 +114,7 @@ def write_png(path, w, h, rgb):
 
 
 def capture(s):
-    """One 'screenshot' command. @return (w, h, data) or an error text"""
+    """One 'screenshot' command. @return (w, h, rot, data, format) or an error text"""
     s.reset_input_buffer()
     s.write(b"screenshot\r\n")
     head = None
@@ -120,7 +129,7 @@ def capture(s):
             line = line.strip().decode("ascii", "replace")
             if line.startswith("@SNAP begin"):
                 f = line.split()
-                head = (int(f[2]), int(f[3]), int(f[6]), int(f[8]) if len(f) > 8 and f[7] == "rot" else 0)
+                head = (int(f[2]), int(f[3]), int(f[6]), int(f[8]) if len(f) > 8 and f[7] == "rot" else 0, f[4])
                 parts.clear()
             elif line.startswith("@S ") and head:
                 try:
@@ -135,7 +144,7 @@ def capture(s):
                 return line
     if head is None or end is None:
         return "no complete screenshot within %d s (is the firmware running, and the port free?)" % TIMEOUT_S
-    w, h, size, rot = head
+    w, h, size, rot, fmt = head
     data = bytearray()
     for off in sorted(parts):
         if off != len(data):
@@ -143,7 +152,7 @@ def capture(s):
         data += parts[off]
     if len(data) != size or zlib.adler32(bytes(data)) != end[1]:
         return "checksum mismatch (%d of %d bytes)" % (len(data), size)
-    return w, h, rot, data
+    return w, h, rot, data, fmt
 
 
 def main():
@@ -182,11 +191,12 @@ def main():
         s.close()
     if isinstance(r, str):
         return 1
-    w, h, rot, data = r
-    raw = unpack(data, w * h)
+    w, h, rot, data, fmt = r
+    ps = 4 if fmt == "xrgb8888" else 2
+    raw = unpack(data, w * h, ps)
     if rot in (90, 270):
         raw, w, h = unrotate(raw, w, h, rot)
-    write_png(out, w, h, rgb565_to_rgb(raw))
+    write_png(out, w, h, xrgb8888_to_rgb(raw) if ps == 4 else rgb565_to_rgb(raw))
     print("Saved %s (%dx%d, %d bytes over the port in %.1f s)" % (out, w, h, len(data), time.time() - t0))
     return 0
 

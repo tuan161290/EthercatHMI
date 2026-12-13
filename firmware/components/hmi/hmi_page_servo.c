@@ -908,8 +908,9 @@ static void group_rows(lv_obj_t *list, int g)
         lv_obj_set_size(row, LV_PCT(100), ROW_H);
         lv_obj_set_style_radius(row, 4, 0);
         lv_obj_set_style_bg_color(row, HMI_C(HMI_WHITE), 0);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0); /* the card shows through (80 % on the gradient) */
         lv_obj_add_style(row, &hmi_st_pressed, LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_PRESSED);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(row, row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(g * N_ROWS + i));
 

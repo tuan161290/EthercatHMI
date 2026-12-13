@@ -210,12 +210,17 @@ def build():
 
 def write_png(path, raw):
     rgb = bytearray(W * H * 3)
-    o = 0
-    for (p,) in struct.iter_unpack("<H", raw):
-        rgb[o] = ((p >> 11) * 527 + 23) >> 6
-        rgb[o + 1] = (((p >> 5) & 63) * 259 + 33) >> 6
-        rgb[o + 2] = ((p & 31) * 527 + 23) >> 6
-        o += 3
+    if len(raw) == W * H * 4:  # XRGB8888 (Luckfox Lume build): bytes B, G, R, X
+        rgb[0::3] = raw[2::4]
+        rgb[1::3] = raw[1::4]
+        rgb[2::3] = raw[0::4]
+    else:  # RGB565
+        o = 0
+        for (p,) in struct.iter_unpack("<H", raw):
+            rgb[o] = ((p >> 11) * 527 + 23) >> 6
+            rgb[o + 1] = (((p >> 5) & 63) * 259 + 33) >> 6
+            rgb[o + 2] = ((p & 31) * 527 + 23) >> 6
+            o += 3
 
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)

@@ -1,7 +1,8 @@
 /*
  * HMI simulator: builds the firmware's HMI (components/hmi) on top of LVGL in a memory frame
  * buffer, opens pages by name as the console command 'page' does, and writes each screen as raw
- * RGB565 (sim_build.py turns them into PNG files). Machine data comes from sim_fake.c.
+ * RGB565, or XRGB8888 in a 32-bit build such as the Lume's (sim_build.py turns them into PNG
+ * files). Machine data comes from sim_fake.c.
  *
  *   hmi_sim.exe <out dir> [page ...]
  */
@@ -14,7 +15,12 @@
 #define W BOARD_UI_H_RES /* the HMI as laid out (a rotated panel is drawn unrotated here) */
 #define H BOARD_UI_V_RES
 
+/* LVGL's colour format of the build: RGB565 (ESP boards) or XRGB8888 (Luckfox Lume). */
+#if LV_COLOR_DEPTH == 32
+static uint32_t s_fb[W * H];
+#else
 static uint16_t s_fb[W * H];
+#endif
 
 void sim_fake_init(void); /* sim_machine.c */
 void sim_rotary_register(void); /* sim_rotary.c: only with FW_APP=rotary */
@@ -222,7 +228,7 @@ int main(int argc, char **argv)
     sim_fake_init();
     lv_init();
     lv_display_t *d = lv_display_create(W, H);
-    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(d, LV_COLOR_FORMAT_DEFAULT);
     lv_display_set_buffers(d, s_fb, NULL, sizeof(s_fb), LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(d, flush_cb);
     lv_display_add_event_cb(d, invalidate_cb, LV_EVENT_INVALIDATE_AREA, NULL);

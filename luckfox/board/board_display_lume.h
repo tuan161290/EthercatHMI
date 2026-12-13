@@ -13,11 +13,18 @@
 extern "C" {
 #endif
 
-/** The HMI's landscape picture (BOARD_UI_H_RES x BOARD_UI_V_RES, RGB565), kept whole: LVGL's
- *  strips are copied in by lume_present_strip(), the screenshot reads it. NULL before board_lcd_init(). */
-uint16_t *lume_present_shadow(void);
+/** One pixel of LVGL's colour format: XRGB8888 (0xXXRRGGBB) on the Lume, RGB565 if built for 16 bits. */
+#if LV_COLOR_DEPTH == 32
+typedef uint32_t lume_px_t;
+#else
+typedef uint16_t lume_px_t;
+#endif
 
-/** Copy one rendered strip (RGB565, `px` holds exactly `area`) into the picture and remember the
+/** The HMI's landscape picture (BOARD_UI_H_RES x BOARD_UI_V_RES, lume_px_t), kept whole: LVGL's
+ *  strips are copied in by lume_present_strip(), the screenshot reads it. NULL before board_lcd_init(). */
+lume_px_t *lume_present_shadow(void);
+
+/** Copy one rendered strip (`px` holds exactly `area`) into the picture and remember the
  *  area for the next lume_present_frame(). LVGL thread. */
 void lume_present_strip(const lv_area_t *area, const uint8_t *px);
 

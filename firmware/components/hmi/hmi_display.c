@@ -3,7 +3,8 @@
  *
  * The colour balance is applied in software. Before LVGL hands a rendered strip (48 lines in
  * internal RAM, hmi.c) to the DSI driver, every RGB565 pixel goes through three small lookup
- * tables (LV_EVENT_FLUSH_START), so it covers everything on the screen. With all gains at 100 %
+ * tables (LV_EVENT_FLUSH_START), so it covers everything on the screen. Builds that render 32-bit
+ * XRGB8888 (Luckfox Lume) use one 256-entry table per 8-bit channel instead. With all gains at 100 %
  * the pass is skipped. The JD9165 may have gamma registers for this, but its datasheet is not in
  * the repo (unverified).
  *
@@ -50,7 +51,11 @@ static uint8_t s_default_brightness = CONFIG_HMI_BRIGHTNESS;
 static hmi_display_t s_cur;   /* on the screen */
 static hmi_display_t s_saved; /* stored (or the defaults when nothing is stored) */
 
+#if LV_COLOR_DEPTH == 32
+static uint32_t s_lut_r[256], s_lut_g[256], s_lut_b[256];
+#else
 static uint16_t s_lut_r[32], s_lut_g[64], s_lut_b[32];
+#endif
 static bool s_lut_on;
 
 /* Screen timeouts; LVGL lock */
@@ -96,9 +101,17 @@ static bool same(const hmi_display_t *a, const hmi_display_t *b)
     return a->brightness == b->brightness && same_colour(a, b) && a->dim_s == b->dim_s && a->off_s == b->off_s;
 }
 
-/* Gains scale the RGB565 code values; each table entry is already shifted into place. */
+/* Gains scale the code values (RGB565, or 8 bits per channel); each table entry is already shifted
+ * into place. */
 static void lut_build(const hmi_display_t *d)
 {
+#if LV_COLOR_DEPTH == 32
+    for (uint32_t i = 0; i < 256; i++) {
+        s_lut_r[i] = ((i * d->red + 50) / 100) << 16;
+        s_lut_g[i] = ((i * d->green + 50) / 100) << 8;
+        s_lut_b[i] = (i * d->blue + 50) / 100;
+    }
+#else
     for (int i = 0; i < 32; i++) {
         s_lut_r[i] = (uint16_t)(((i * d->red + 50) / 100) << 11);
         s_lut_b[i] = (uint16_t)((i * d->blue + 50) / 100);
@@ -106,6 +119,7 @@ static void lut_build(const hmi_display_t *d)
     for (int i = 0; i < 64; i++) {
         s_lut_g[i] = (uint16_t)(((i * d->green + 50) / 100) << 5);
     }
+#endif
     s_lut_on = d->red != 100 || d->green != 100 || d->blue != 100;
 }
 
@@ -122,11 +136,19 @@ static void flush_start_cb(lv_event_t *e)
     const int32_t h = lv_area_get_height(a);
     uint8_t *row = buf->data;
     for (int32_t y = 0; y < h; y++, row += buf->header.stride) {
+#if LV_COLOR_DEPTH == 32
+        uint32_t *p = (uint32_t *)row;
+        for (int32_t x = 0; x < w; x++) {
+            const uint32_t c = p[x];
+            p[x] = (c & 0xFF000000u) | s_lut_r[(c >> 16) & 0xFF] | s_lut_g[(c >> 8) & 0xFF] | s_lut_b[c & 0xFF];
+        }
+#else
         uint16_t *p = (uint16_t *)row;
         for (int32_t x = 0; x < w; x++) {
             const uint16_t c = p[x];
             p[x] = s_lut_r[c >> 11] | s_lut_g[(c >> 5) & 0x3F] | s_lut_b[c & 0x1F];
         }
+#endif
     }
 }
 
