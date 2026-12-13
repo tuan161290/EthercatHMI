@@ -1,9 +1,10 @@
 #!/bin/sh
-# EtherCAT-on-E907 test on the Luckfox Lume without a slave: the E907 sends one
-# EtherCAT frame per 1 ms cycle on GMAC1 (eth1) and the PHY (or the MAC) loops
-# it back. Needs /lib/firmware/ehmi_e907.elf (luckfox/e907, install_sdk.sh).
+# EtherCAT-on-E907 test on the Luckfox Lume: Linux lets go of GMAC1 (eth1), the
+# E907 runs /lib/firmware/ehmi_e907.elf (luckfox/e907, install_sdk.sh) and gets
+# the commands one by one: SOEM ("brd", "scan", "stats") or the stage-1 raw
+# frame test ("run N"); without a slave the PHY (or the MAC) can loop frames back.
 #
-# eth1 is down while it runs (SSH over eth1 drops), so start it detached:
+# eth1 is down while it runs (if SSH runs over eth1 it drops), so start it detached:
 #   setsid sh test_loopback.sh [command ...] </dev/null >/dev/null 2>&1 &
 # and read /tmp/e907_test.log afterwards. Commands go to the E907 one by one
 # (default: "run 10000" "regs"); "bmcr <hex>" writes PHY 2's BMCR from Linux
@@ -18,7 +19,7 @@ exec >$LOG 2>&1
 echo "== $(date): $*"
 
 T=60
-for c in "$@"; do case "$c" in run*) n=${c#run}; T=$((T + ${n:-10000} / 1000 + 2));; esac; done
+for c in "$@"; do case "$c" in run*) n=${c#run}; T=$((T + ${n:-10000} / 1000 + 2));; scan) T=$((T + 8));; esac; done
 ( sleep $((T + 30)); ip link set eth1 up; echo "fallback: eth1 up" ) &
 FB=$!
 # LOAD=1: keep the four A7 cores and the DRAM busy while the E907 runs
@@ -64,6 +65,10 @@ for c in "$@"; do
         n=${c#run}; n=${n:-10000}
         echo "$c" > $D
         sleep $((n / 1000 + 2))
+        ;;
+    scan)
+        echo "$c" > $D
+        sleep 8
         ;;
     *)
         echo "$c" > $D

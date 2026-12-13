@@ -122,9 +122,9 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 
 - Project `t153_e907_ehmi` là bản chép của `t153_e907/demo`, cộng file của mình. `install_sdk.sh` chép vào SDK; project demo không bị sửa. Ngoài ra có thêm một mục trong `projects/Kconfig` và một dòng trong `projects/t153_e907/Makefile`.
 - Build trong container:
-  - `bash install_sdk.sh <thư mục src> build`, chạy với user `build`;
+  - `bash install_sdk.sh <luckfox/e907> <firmware/components/soem> build`, chạy với user `build`;
   - kết quả ở `rtos/lichee/rtos/build/t153_e907_ehmi/img/rt_system.elf`, chép lên board thành `/lib/firmware/ehmi_e907.elf`.
-- Endpoint RPMsg `ehmi` nhận các lệnh: `info`, `regs`, `phy on|off`, `init`, `speed 100|1000`, `mlb on|off`, `txclk 0|1|2`, `run [chu kỳ]`, `stop`, `down`.
+- Endpoint RPMsg `ehmi` nhận các lệnh: `info`, `scan`, `brd`, `stats` (SOEM, bước 2), `regs`, `phy on|off`, `init`, `speed 100|1000`, `mlb on|off`, `txclk 0|1|2`, `run [chu kỳ]`, `stop`, `down`.
 - `run N`: mỗi 1 ms (`vTaskDelayUntil`, tick 1000 Hz) gửi một khung BRD 0x0130, chờ khung về, rồi đo RTT và chu kỳ bằng bộ đếm 24 MHz.
 - Linux vẫn giữ clock, chân và PHY của GMAC1. E907 chỉ dùng thanh ghi MAC/MTL/DMA.
   - `echo on > /sys/bus/platform/devices/4510000.ethernet/power/control` giữ clock bus khi `ip link set eth1 down`; nếu không, runtime PM của stmmac tắt nó.
@@ -142,10 +142,26 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 - Khoảng 0,9 s đầu sau khi khởi tạo GMAC thì mất khung (chu kỳ 0–894). Bộ đếm RX của chính MAC cũng thiếu đúng số đó, nên khung mất trên đường RGMII/PHY, không phải do phần mềm. Firmware thật phải chờ link ổn định trước khi quét bus.
 - Tải trên Linux chỉ làm RTT tăng khoảng 4 µs (tranh DRAM) và chu kỳ lệch thêm khoảng 1,5 µs.
 
+### Bước 2: SOEM trên E907 (2026-12-13)
+
+- `luckfox/e907/soem/`:
+  - `oshw_e907.c`: GMAC1 qua `hal_dwmac`, chuyển từ firmware bước 1 sang. Cài đặt `oshw.h` của port dùng chung, nên `nicdrv.c`, `ec_config.c` (bản vá) và `pdo_layout.c` của `firmware/components/soem/port` chạy nguyên, cùng lõi SOEM gốc không sửa.
+  - `osal_e907.c`: thời gian lấy từ bộ đếm 24 MHz (đổi sang µs không tràn); ngủ dưới 2 tick thì quay vòng chờ.
+  - `sdkconfig.h`, `esp_err.h`, `esp_eth_driver.h`: thay thế tối thiểu cho các header ESP mà port dùng chung cần tới.
+  - `Makefile`: Kbuild của SDK; `install_sdk.sh` chép tất cả vào `src/soem/` của project.
+- Bẫy:
+  - `hal_dwmac_recv()` với timeout 0 là **chờ mãi** (`hal_dwmac.c:889`), nên đọc không chặn phải truyền 1 µs.
+  - SDK có `osal_timer_start()` riêng (`drivers/hal_v2/include/osal/hal_timer.h`), khác kiểu với hàm của SOEM. `osal_defs.h` của E907 đổi tên hàm của SOEM thành `soem_osal_timer_start`. File nào include cả SOEM lẫn OpenAMP/OSAL của SDK sẽ không biên dịch được, nên lệnh SOEM nằm riêng ở `src/ehmi_soem.c`.
+- Kết quả trên board, không có slave (`test_loopback.sh "bmcr 0x6100" ... "brd" "scan" "stats"`):
+  - không cáp: `brd` không có khung về; `scan` = -1 sau 39 ms;
+  - PHY loopback 100 full: `brd` wkc 0 ("frame back, no slave") khứ hồi 37–40 µs tính cả phần xử lý của SOEM; `scan` = 0 slave; gửi 8 nhận 8;
+  - bài `run 2000` của bước 1 vẫn đạt: 2000/2000, RTT 10,8–14,2 µs, chu kỳ 999,6–1001,3 µs.
+- Bộ nhớ: `.text` 213 KB, `.bss` 68 KB (context SOEM 54 KB), nằm trong `e907_dram`.
+
 ### Bước tiếp theo
 
-1. Thử với slave thật: cắm slave vào cổng `eth1`. Dây LAN đã sang `eth0` (2026-12-13).
-2. Port SOEM lên E907 (`nicdrv` trên `hal_dwmac_*`, OSAL trên FreeRTOS), rồi `ecat_axis`, `ecat_io`, topology và SDO.
+1. Thử với slave thật: cắm slave vào cổng `eth1`, rồi `scan`. Dây LAN đã sang `eth0` (2026-12-13).
+2. Vòng PDO 1 ms trên E907: đưa bus lên OP, kiểm WKC. Sau đó chuyển `ecat_axis`, `ecat_io`, so topology và SDO (hook R1EC, remap PDO của driver) sang E907.
 3. Phía Linux: thay các lệnh gọi ecat bằng proxy qua RPMsg (snapshot trạng thái khoảng 50 Hz, lệnh từ HMI).
 4. Giao GMAC1 hẳn cho E907: tắt `gmac1` trong device tree của Linux. Khi đó E907 tự bật clock, chân và reset PHY. PHY tự đàm phán 100 full với slave nên không cần MDIO.
 

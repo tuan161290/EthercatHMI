@@ -1,20 +1,19 @@
 /*
  * EthercatHMI on the Luckfox Lume: EtherCAT core on the T153's E907 (AMP).
  *
- * Stage 1, feasibility test: raw EtherCAT frames on GMAC1 (Linux eth1) every
- * 1 ms, with round-trip time and cycle jitter, reported over the RPMsg
- * endpoint "ehmi" (Linux: echo ehmi > the "open" file of
- * /sys/class/rpmsg/rpmsg_ctrl-e907_rproc@1a00000, then read and write
- * /dev/rpmsgN).
+ * Commands and replies over the RPMsg endpoint "ehmi" (Linux: echo ehmi > the
+ * "open" file of /sys/class/rpmsg/rpmsg_ctrl-e907_rproc@1a00000, then read and
+ * write /dev/rpmsgN).
+ *
+ * Stage 2: SOEM runs here on GMAC1 (Linux eth1; luckfox/e907/soem): "scan"
+ * (ecx_init + ecx_config_init, the slave list), "brd" (one broadcast read:
+ * frame back or not, and the working counter), "stats".
+ * Stage 1, still here: "run N" sends raw frames every 1 ms and measures the
+ * round trip and the cycle (docs/LUCKFOX_LUME.md 5).
  *
  * Linux keeps GMAC1's clocks (runtime PM forced on), pins and PHY (MDIO is on
- * GMAC0's bus, reached from Linux with phytool eth0/2/<reg>). This core only
- * touches the MAC/MTL/DMA registers of GMAC1, through the SDK's hal_v2 dwmac
- * driver (rtos/lichee/hal_v2/hal/source/ethernet/dwmac).
- *
- * Lume values (device/config/chips/t153/configs/luckfox_lume/linux-5.10-origin/
- * board.dts, &gmac1): RGMII, tx-delay 10, rx-delay 8, PHY Maxio 7b74.4412 at
- * address 2 on mdio0. Base 0x04510000 (hal_v2 dwmac_sun8iw22.h).
+ * GMAC0's bus, reached from Linux with phytool eth0/2/<reg>); eth1 must be
+ * down in Linux while this core uses the MAC.
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -34,36 +33,22 @@
 #include <openamp/sunxi_helper/openamp.h>
 #include <openamp/sunxi_helper/rpmsg_master.h>
 
+#include "soem_e907.h"
+#include "ehmi_soem.h"
+
 #define EHMI_EPT_NAME     "ehmi"
 #define EHMI_TASK_PRIO    (configMAX_PRIORITIES - 2)   /* below the timer task only */
-#define EHMI_TASK_STACK   (4 * 1024)
+#define EHMI_TASK_STACK   (16 * 1024)  /* SOEM's configuration walks the SII on this stack */
 
-#define GMAC1_BASE        0x04510000u
+#define GMAC1_BASE        0x04510000u   /* for "regs" */
 /* PHY 2 reset, active low (board.dts mdio0 ethernet-phy@2 reset-gpios = PC8).
- * Linux's phy_detach() asserts it on ifdown; stage 1 releases it from here. */
+ * Linux's phy_detach() asserts it on ifdown; it is released from here. */
 #define GMAC1_PHY_RST     SUNXI_GPC(8)
-#define GMAC1_TX_DELAY    10
-#define GMAC1_RX_DELAY    8
-
-#define DESC_SIZE         64      /* one cache line per descriptor, as the SDK example */
-#define RX_DESC_CNT       8
-#define TX_DESC_CNT       8
-#define BUF_LEN           1536    /* multiple of the AXI width */
-#define RX_BUF_CNT        16      /* > RX_DESC_CNT: a received buffer stays valid for 8 more frames */
-#define TX_BUF_CNT        8
 
 #define ETH_P_ECAT        0x88A4
 #define ECAT_CMD_BRD      0x07
 #define FRAME_LEN         60
 
-static __nocache uint8_t s_rxdesc[RX_DESC_CNT * DESC_SIZE] __attribute__((aligned(512)));
-static __nocache uint8_t s_txdesc[TX_DESC_CNT * DESC_SIZE] __attribute__((aligned(512)));
-static __nocache uint8_t s_rxpool[RX_BUF_CNT][BUF_LEN] __attribute__((aligned(64)));
-static __nocache uint8_t s_txpool[TX_BUF_CNT][BUF_LEN] __attribute__((aligned(64)));
-
-static struct dwmac_instance s_mac;
-static unsigned s_rxpool_idx, s_txpool_idx;
-static bool s_mac_up;
 static uint8_t s_hwaddr[6] = { 0x02, 0x00, 0x00, 0x00, 0xe9, 0x07 };
 
 static struct rpmsg_endpoint *volatile s_ept;
@@ -75,7 +60,7 @@ typedef struct {
 
 /* ---- output: UART console and the RPMsg endpoint ---- */
 
-static void out(const char *fmt, ...)
+void ehmi_out(const char *fmt, ...)
 {
     char buf[256];
     va_list ap;
@@ -102,116 +87,9 @@ static inline uint64_t now_cnt(void)
     return hal_get_count_value();
 }
 
-static uint32_t cnt_to_ns(uint64_t c)
+static uint32_t cnt_to_ns(uint64_t c)   /* intervals under 4 s */
 {
     return (uint32_t)(c * 1000000000ull / s_cnt_freq);
-}
-
-static u64 tick_us(void)
-{
-    return hal_get_timestamp();
-}
-
-/* ---- GMAC1 ---- */
-
-static void *rx_alloc(struct dwmac_instance *dwmac, int len)
-{
-    uint8_t *buf;
-
-    (void)dwmac;
-    if (len > BUF_LEN)
-        return NULL;
-    buf = s_rxpool[s_rxpool_idx];
-    s_rxpool_idx = (s_rxpool_idx + 1) % RX_BUF_CNT;
-    return buf;
-}
-
-static int gmac1_up(void)
-{
-    struct dwmac_top_cfg top;
-    struct dwmac_mac_cfg maccfg;
-    struct dwmac_filter_cfg filt;
-    int ret;
-
-    if (s_mac_up)
-        return 0;
-
-    memset(&s_mac, 0, sizeof(s_mac));
-    memset(&top, 0, sizeof(top));
-    s_mac.base_addr = GMAC1_BASE;
-    s_mac.macaddr = s_hwaddr;
-    s_mac.desc_size = DESC_SIZE;
-    s_mac.align_size = DESC_SIZE;
-    s_mac.rx_desc_list.desc = (struct dwmac_desc *)s_rxdesc;
-    s_mac.rx_desc_list.desc_cnt = RX_DESC_CNT;
-    s_mac.rx_desc_list.buf_len = BUF_LEN;
-    s_mac.tx_desc_list.desc = (struct dwmac_desc *)s_txdesc;
-    s_mac.tx_desc_list.desc_cnt = TX_DESC_CNT;
-    s_mac.tx_desc_list.buf_len = BUF_LEN;
-    s_mac.rx_alloc = rx_alloc;
-    s_mac.get_tick = tick_us;
-    s_rxpool_idx = s_txpool_idx = 0;
-
-    top.interface = HAL_DWMAC_RGMII_MODE;
-    /* Linux runs eth1 at 1 Gbit/s with the external TX clock. At 100 Mbit/s
-     * that gives no frame back through the PHY loopback; the internal source
-     * works (2026-12-12, test_loopback.sh: 2000/2000 frames). */
-    top.tx_clk_src = HAL_DWMAC_TX_CLK_RGMII_INT;
-    top.tx_delay = GMAC1_TX_DELAY;
-    top.rx_delay = GMAC1_RX_DELAY;
-
-    ret = hal_dwmac_init(&s_mac, &top);
-    if (ret) {
-        out("gmac1: init failed %d (clocks off or no PHY rx clock?)\n", ret);
-        return ret;
-    }
-    ret = hal_dwmac_start(&s_mac);
-    if (ret) {
-        out("gmac1: start failed %d\n", ret);
-        return ret;
-    }
-
-    /* EtherCAT runs at 100 Mbit/s full duplex; the PHY is set from Linux. */
-    hal_dwmac_get_cfg(&s_mac, HAL_DWMAC_MAC_CFG, &maccfg);
-    maccfg.speed = DWMAC_SPEED_100M;
-    maccfg.duplex = true;
-    hal_dwmac_set_cfg(&s_mac, HAL_DWMAC_MAC_CFG, &maccfg);
-
-    hal_dwmac_get_cfg(&s_mac, HAL_DWMAC_FILTER_CFG, &filt);
-    filt.promisc = true;
-    hal_dwmac_set_cfg(&s_mac, HAL_DWMAC_FILTER_CFG, &filt);
-
-    s_mac_up = true;
-    out("gmac1: up, synopsys 0x%02x user 0x%02x, fifo tx %u rx %u\n",
-        s_mac.snps_ver, s_mac.user_ver, (unsigned)s_mac.tx_fifo_sz, (unsigned)s_mac.rx_fifo_sz);
-    return 0;
-}
-
-static void gmac1_down(void)
-{
-    if (!s_mac_up)
-        return;
-    hal_dwmac_stop(&s_mac);
-    hal_dwmac_deinit(&s_mac);
-    s_mac_up = false;
-    out("gmac1: stopped\n");
-}
-
-static int gmac1_send(const uint8_t *frame, int len)
-{
-    struct dwmac_buffer_list txbuf;
-    struct dwmac_tx_pakcet_cfg cfg;
-    uint8_t *buf = s_txpool[s_txpool_idx];
-
-    s_txpool_idx = (s_txpool_idx + 1) % TX_BUF_CNT;
-    memcpy(buf, frame, len);
-    txbuf.buf = buf;
-    txbuf.len = len;
-    txbuf.next = NULL;
-    cfg.len = len;
-    cfg.txbuf = &txbuf;
-    cfg.data = NULL;
-    return hal_dwmac_send(&s_mac, &cfg, 1000);
 }
 
 /* ---- test: one BRD of AL status (0x0130) per cycle ---- */
@@ -259,13 +137,13 @@ static void run_test(uint32_t n)
     uint64_t prev = 0;
     uint32_t i;
 
-    if (gmac1_up())
+    if (soem_e907_gmac_up())
         return;
 
     memset(&st, 0, sizeof(st));
     st.rtt_min = 0xffffffffu;
     st.per_min = 0xffffffffu;
-    out("run: %u cycles of 1 ms\n", (unsigned)n);
+    ehmi_out("run: %u cycles of 1 ms\n", (unsigned)n);
 
     last = xTaskGetTickCount();
     for (i = 0; i < n; i++) {
@@ -282,19 +160,19 @@ static void run_test(uint32_t n)
         }
         prev = w;
 
-        while (hal_dwmac_recv(&s_mac, &rx, 1) > 0)   /* drop anything left over */
+        while (soem_e907_raw_recv(&rx, 1) > 0)   /* drop anything left over */
             st.other++;
 
         build_brd(frame, (uint8_t)i);
         t0 = now_cnt();
-        if (gmac1_send(frame, FRAME_LEN) < 0) {
+        if (soem_e907_raw_send(frame, FRAME_LEN) < 0) {
             st.bad_send++;
             st.cycles++;
             continue;
         }
         deadline = t0 + s_cnt_freq / 2000;            /* 500 us */
         while (!got && now_cnt() < deadline) {
-            len = hal_dwmac_recv(&s_mac, &rx, 50);
+            len = soem_e907_raw_recv(&rx, 50);
             if (len <= 0)
                 continue;
             if (len >= 30 && rx[12] == (ETH_P_ECAT >> 8) && rx[13] == (ETH_P_ECAT & 0xff)
@@ -329,21 +207,21 @@ static void run_test(uint32_t n)
         st.cycles++;
 
         if ((i & 1023) == 1023 && poll_cmd_stop()) {
-            out("run: stopped by command\n");
+            ehmi_out("run: stopped by command\n");
             break;
         }
     }
 
-    out("result: cycles %u ok %u lost %u other %u send_err %u\n",
+    ehmi_out("result: cycles %u ok %u lost %u other %u send_err %u\n",
         (unsigned)st.cycles, (unsigned)st.ok, (unsigned)st.lost,
         (unsigned)st.other, (unsigned)st.bad_send);
     if (st.lost)
-        out("result: lost cycles from %u to %u\n", (unsigned)st.lost_first, (unsigned)st.lost_last);
+        ehmi_out("result: lost cycles from %u to %u\n", (unsigned)st.lost_first, (unsigned)st.lost_last);
     if (st.ok)
-        out("result: rtt ns min %u avg %u max %u, >100us %u, wkc %u (changed %u times)\n",
+        ehmi_out("result: rtt ns min %u avg %u max %u, >100us %u, wkc %u (changed %u times)\n",
             (unsigned)st.rtt_min, (unsigned)(st.rtt_sum / st.ok), (unsigned)st.rtt_max,
             (unsigned)st.over_100us, (unsigned)st.wkc_first, (unsigned)st.wkc_changes);
-    out("result: period ns min %u max %u\n", (unsigned)st.per_min, (unsigned)st.per_max);
+    ehmi_out("result: period ns min %u max %u\n", (unsigned)st.per_min, (unsigned)st.per_max);
 }
 
 /* Register offsets of the DWMAC 5.x core (Linux stmmac dwmac4.h, mmc_core.c with
@@ -355,14 +233,14 @@ static uint32_t rd(uint32_t off)
 
 static void show_regs(void)
 {
-    out("mac cfg %08x filt %08x debug %08x phyif %08x rxq0 %08x top %08x\n",
+    ehmi_out("mac cfg %08x filt %08x debug %08x phyif %08x rxq0 %08x top %08x\n",
         (unsigned)rd(0x000), (unsigned)rd(0x008), (unsigned)rd(0x114), (unsigned)rd(0x0f8),
-        (unsigned)rd(0x0a0), s_mac.top_regs ? (unsigned)readl(&s_mac.top_regs->configuration) : 0u);
-    out("mmc tx frames %u bcast %u underflow %u | rx frames %u bcast %u crc %u runt %u undersize %u\n",
+        (unsigned)rd(0x0a0), soem_e907_mac()->top_regs ? (unsigned)readl(&soem_e907_mac()->top_regs->configuration) : 0u);
+    ehmi_out("mmc tx frames %u bcast %u underflow %u | rx frames %u bcast %u crc %u runt %u undersize %u\n",
         (unsigned)rd(0x718), (unsigned)rd(0x71c), (unsigned)rd(0x748),
         (unsigned)rd(0x780), (unsigned)rd(0x78c), (unsigned)rd(0x794), (unsigned)rd(0x79c),
         (unsigned)rd(0x7a4));
-    out("mtl rxq0 op %08x dbg %08x txq0 dbg %08x | dma ch0 status %08x rxctl %08x txctl %08x cur rxdesc %08x\n",
+    ehmi_out("mtl rxq0 op %08x dbg %08x txq0 dbg %08x | dma ch0 status %08x rxctl %08x txctl %08x cur rxdesc %08x\n",
         (unsigned)rd(0xd30), (unsigned)rd(0xd38), (unsigned)rd(0xd08),
         (unsigned)rd(0x1160), (unsigned)rd(0x1108), (unsigned)rd(0x1104), (unsigned)rd(0x114c));
 }
@@ -373,22 +251,32 @@ static void set_mac(const char *what, uint32_t speed, int loopback)
 {
     struct dwmac_mac_cfg maccfg;
 
-    if (gmac1_up())
+    if (soem_e907_gmac_up())
         return;
-    hal_dwmac_get_cfg(&s_mac, HAL_DWMAC_MAC_CFG, &maccfg);
+    hal_dwmac_get_cfg(soem_e907_mac(), HAL_DWMAC_MAC_CFG, &maccfg);
     if (speed != SPEED_KEEP)
         maccfg.speed = speed;          /* DWMAC_SPEED_1000M is 0 */
     if (loopback >= 0)
         maccfg.loopback = loopback;
-    hal_dwmac_set_cfg(&s_mac, HAL_DWMAC_MAC_CFG, &maccfg);
-    out("mac: %s, cfg %08x\n", what, (unsigned)rd(0x000));
+    hal_dwmac_set_cfg(soem_e907_mac(), HAL_DWMAC_MAC_CFG, &maccfg);
+    ehmi_out("mac: %s, cfg %08x\n", what, (unsigned)rd(0x000));
 }
 
 static void show_info(void)
 {
-    out("ehmi-e907: built " __DATE__ " " __TIME__ ", counter %u Hz, tick %u Hz\n",
+    ehmi_out("ehmi-e907: built " __DATE__ " " __TIME__ ", counter %u Hz, tick %u Hz\n",
         (unsigned)s_cnt_freq, (unsigned)configTICK_RATE_HZ);
-    out("gmac1: %s, state %d\n", s_mac_up ? "up" : "down", (int)s_mac.state);
+    ehmi_out("gmac1: %s, state %d\n", soem_e907_gmac_is_up() ? "up" : "down", (int)soem_e907_mac()->state);
+    ehmi_soem_info();
+}
+
+static void show_stats(void)
+{
+    soem_e907_stats_t st;
+
+    soem_e907_get_stats(&st);
+    ehmi_out("gmac1: tx %u (errors %u), rx EtherCAT %u, other %u\n", (unsigned)st.tx_frames,
+        (unsigned)st.tx_errors, (unsigned)st.rx_frames, (unsigned)st.rx_other);
 }
 
 /* ---- RPMsg endpoint "ehmi" ---- */
@@ -411,7 +299,7 @@ static int ept_rx(struct rpmsg_endpoint *ept, void *data, size_t len, uint32_t s
 static int ept_bind(struct rpmsg_ept_client *client)
 {
     s_ept = client->ept;
-    out("ehmi-e907 ready (rpmsg%u)\n", (unsigned)client->id);
+    ehmi_out("ehmi-e907 ready (rpmsg%u)\n", (unsigned)client->id);
     return 0;
 }
 
@@ -444,34 +332,43 @@ static void ehmi_task(void *arg)
             uint32_t n = (uint32_t)strtoul(c.text + 3, NULL, 0);
             run_test(n ? n : 10000);
         } else if (strcmp(c.text, "init") == 0) {
-            gmac1_up();
+            if (soem_e907_gmac_up() == 0)
+                ehmi_out("gmac1: up\n");
         } else if (strcmp(c.text, "down") == 0) {
-            gmac1_down();
+            ehmi_soem_close();
+            soem_e907_gmac_down();
+            ehmi_out("gmac1: stopped\n");
+        } else if (strcmp(c.text, "scan") == 0) {
+            ehmi_soem_scan();
+        } else if (strcmp(c.text, "brd") == 0) {
+            ehmi_soem_brd();
+        } else if (strcmp(c.text, "stats") == 0) {
+            show_stats();
         } else if (strcmp(c.text, "info") == 0) {
             show_info();
         } else if (strcmp(c.text, "regs") == 0) {
             show_regs();
         } else if (strcmp(c.text, "mlb on") == 0 || strcmp(c.text, "mlb off") == 0) {
             set_mac(c.text, SPEED_KEEP, c.text[5] == 'n');
-        } else if (strncmp(c.text, "txclk ", 6) == 0 && s_mac_up) {
+        } else if (strncmp(c.text, "txclk ", 6) == 0 && soem_e907_gmac_is_up()) {
             struct dwmac_top_cfg top;
 
-            hal_dwmac_get_cfg(&s_mac, HAL_DWMAC_TOP_CFG, &top);
+            hal_dwmac_get_cfg(soem_e907_mac(), HAL_DWMAC_TOP_CFG, &top);
             top.tx_clk_src = (enum dwmac_tx_clock_src)strtoul(c.text + 6, NULL, 0);
-            hal_dwmac_set_cfg(&s_mac, HAL_DWMAC_TOP_CFG, &top);
-            out("top: tx clock source %d, cfg %08x\n", (int)top.tx_clk_src,
-                (unsigned)readl(&s_mac.top_regs->configuration));
+            hal_dwmac_set_cfg(soem_e907_mac(), HAL_DWMAC_TOP_CFG, &top);
+            ehmi_out("top: tx clock source %d, cfg %08x\n", (int)top.tx_clk_src,
+                (unsigned)readl(&soem_e907_mac()->top_regs->configuration));
         } else if (strcmp(c.text, "speed 100") == 0) {
             set_mac(c.text, DWMAC_SPEED_100M, -1);
         } else if (strcmp(c.text, "speed 1000") == 0) {
             set_mac(c.text, DWMAC_SPEED_1000M, -1);
         } else if (strcmp(c.text, "phy on") == 0 || strcmp(c.text, "phy off") == 0) {
             hal_gpio_set_data(GMAC1_PHY_RST, c.text[5] == 'n' ? 1 : 0);
-            out("phy2 reset %s (PC8 = %d)\n", c.text[5] == 'n' ? "released" : "asserted",
+            ehmi_out("phy2 reset %s (PC8 = %d)\n", c.text[5] == 'n' ? "released" : "asserted",
                 hal_gpio_get_data(GMAC1_PHY_RST));
         } else {
-            out("commands: info | regs | phy on|off | init | speed 100|1000 | mlb on|off"
-                " | run [cycles] | stop | down\n");
+            ehmi_out("commands: info | scan | brd | stats | regs | phy on|off | init | speed 100|1000"
+                " | mlb on|off | run [cycles] | stop | down\n");
         }
     }
 }
