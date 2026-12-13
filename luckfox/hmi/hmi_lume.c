@@ -1,10 +1,11 @@
 /*
  * The two HMI files that depend on the ESP32-P4 (hmi_cpu.c, hmi_present.c), for the Luckfox Lume.
  *
- * CPU load (title bar chip "CPU 0 · 1 · 2 · 3", console 'cpu'), from /proc/stat once a second: each
- * CPU, plus load[1] = the EtherCAT CPU (LUME_RT_CPU) and load[0] = the mean of the others for the
- * code written for the ESP's two cores. The E907's state (title bar chip "E907 running/off") is its
- * remoteproc's /sys/class/remoteproc/remoteprocN/state, the N whose name is "e907_rproc".
+ * CPU load (title bar chips "CPU 0 · 1 · 2 %" and "EtherCAT CPU 3 · n %", console 'cpu'), from
+ * /proc/stat every 250 ms: each CPU, rt_cpu = the EtherCAT CPU (LUME_RT_CPU), plus load[1] = that CPU
+ * and load[0] = the mean of the others for the code written for the ESP's two cores. The E907's
+ * state (title bar chip while it runs or after it crashed) is its remoteproc's
+ * /sys/class/remoteproc/remoteprocN/state, the N whose name is "e907_rproc".
  * The frame rate and the longest refresh are counted as in hmi_cpu.c.
  *
  * hmi_present_front(): the picture as the screen shows it, for the console 'screenshot'
@@ -23,7 +24,7 @@
 #include "hmi_internal.h"
 #include "lume_port.h"
 
-#define SAMPLE_US 1000000
+#define SAMPLE_US 250000 /* 4 samples a second (user, 2026-12-13); /proc/stat counts in jiffies */
 #define MAX_CPUS  8
 
 static const char *TAG = "hmi_cpu";
@@ -125,8 +126,8 @@ static void sample_cb(void *arg)
     const unsigned frames = atomic_exchange_explicit(&s_frames, 0, memory_order_relaxed);
     unsigned fps = dt > 0 ? (unsigned)(((uint64_t)frames * 1000000 + (uint64_t)dt / 2) / (uint64_t)dt) : 0;
     fps = fps > 0x7FFF ? 0x7FFF : fps;
-    hmi_cpu_t r = {.load = {l0 > 100 ? 100 : l0, l1 > 100 ? 100 : l1}, .fps = (uint16_t)fps, .cop = e907_state(),
-                   .cop_name = "E907"};
+    hmi_cpu_t r = {.load = {l0 > 100 ? 100 : l0, l1 > 100 ? 100 : l1}, .fps = (uint16_t)fps, .rt_cpu = (int8_t)rt,
+                   .cop = e907_state(), .cop_name = "E907"};
     for (int c = 0; c < n && c < HMI_CPU_MAX; c++) {
         r.cpu[c] = load[c] > 100 ? 100 : (uint8_t)load[c];
         r.ncpu = (uint8_t)(c + 1);

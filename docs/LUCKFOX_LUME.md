@@ -50,7 +50,7 @@ Mọi thứ chạy trong một tiến trình Linux, giống cách chia việc tr
   - Lý do: image gốc chạy sẵn `ntpd` của ntp.org (`/etc/init.d/S49ntp`, server trong `/etc/ntp.conf`). Daemon này giữ UDP 123 nên không chạy được `ntpd` thứ hai (lỗi "ntpd failed (1)" của bản đầu). Kernel cũng giữ cờ `STA_UNSYNC` hơn 10 phút dù server vẫn trả lời, nên không dựa vào cờ đó được.
   - Khi daemon đang chạy, `ehmi` chỉ chỉnh đồng hồ nếu lệch quá 1 s; phần lệch nhỏ hơn để daemon tự điều chỉnh dần.
   - Trên board (2026-12-13): lệch -16 ms, RTC từ 1970 thành đúng giờ (`hwclock -r`).
-- Thanh tiêu đề (2026-12-13): chip "CPU 0 · 1 · 2 · 3 %" (tải từng nhân A7 đọc từ `/proc/stat`, CPU 3 chạy EtherCAT) và chip "E907 running / off / crashed" (đọc `/sys/class/remoteproc/remoteprocN/state` của `e907_rproc`). Console `cpu` cũng in đủ 4 nhân và trạng thái E907. Đã thử trên board: bật E907 thì chip hiện running, tắt thì off.
+- Thanh tiêu đề (2026-12-13): mục "CPU 0 1 2 %" (tải các nhân A7 của Linux và HMI, đọc từ `/proc/stat` mỗi 250 ms), mục riêng "EtherCAT CPU 3 n %" cho nhân giữ cho EtherCAT, và mục "E907 running / crashed" (chỉ hiện khi E907 chạy hoặc crash). Từ 2026-12-13 các mục trạng thái là chữ thường với chấm màu, không còn nền viên thuốc; mỗi số % nằm trong ô rộng 3 chữ số, căn phải, nên số đổi từ 9 lên 100 không làm xê dịch thanh tiêu đề (người dùng). Trước đó: chip "CPU 0 · 1 · 2 · 3 %" và chip "E907 running / off / crashed" (đọc `/sys/class/remoteproc/remoteprocN/state` của `e907_rproc`). Console `cpu` cũng in đủ 4 nhân và trạng thái E907. Đã thử trên board: bật E907 thì chip hiện running, tắt thì off.
 - Hướng xoay mặc định 270° (2026-12-13): 90° (giống `luckfox_lvgl_demo 0 1`) cho ảnh ngược 180° trên board của người dùng; 270° khớp với `fbcon=rotate:3` của kernel. Cảm ứng xoay theo cùng giá trị. Đổi không cần build lại bằng `EHMI_ROTATION` trong `/opt/ehmi/ehmi.env`.
 - Xoay bằng CPU: mỗi khung hình chỉ vẽ lại vùng thay đổi (và vùng của khung trước, trang ẩn còn thiếu). Session 2026-12-12 thấy LVGL 8 xoay bằng CPU và chép cả khung 3,6 MB thì giật, còn G2D thì mượt. Nếu CPU không đủ thì bước sau là G2D (`/dev/g2d`, `G2D_ROTATE`, như bản demo dựng ngày 2026-12-12, ghi chú build ở `/mnt/LEXAR/lume-build/backup/lvdemo_g2d_BUILD.txt` trên NAS).
 - SOEM: `luckfox/soem/` là `osal/linux` và `oshw/linux` của SOEM upstream, đúng commit trong `firmware/components/soem/SOEM_UPSTREAM.md`. `nicdrv.c` có 4 dòng `LUME-PORT PATCH`: lấy tên cổng từ `soem_esp_attach()` (app_core gọi `ecx_init(&ctx, "eth0")`) và đếm khung. `port/ec_config.c` (bản vá R1EC) và `pdo_layout.c` dùng chung, CMake chép sang thư mục build để không lẫn `oshw.h`/`nicdrv.h` của ESP.
@@ -172,7 +172,7 @@ Một CL3B-EC507 trên `eth1`, servo tắt. "Tải" = 4 × `dd` cộng một vò
 | WKC sai / trễ chu kỳ | 0 / 2 trong 60000 chu kỳ | 0 / 0, 10000/10000 khung |
 
 - Với Profile Position, giới hạn cứng là watchdog SM của driver (khoảng 100 ms) và 3 chu kỳ WKC sai liên tiếp; Linux vẫn cách xa cả hai. E907 chỉ cần khi cần jitter µs (CSP/DC) hoặc muốn bus giữ OP khi `ehmi` khởi động lại.
-- Ngắt `eth1` mặc định ở CPU 0. Chuyển sang CPU 3 (`echo 8 > /proc/irq/58/smp_affinity`) chỉ giảm RTT max có tải từ 1087 xuống 722 µs; RTT không tải vẫn khoảng 140 µs (đường đi của stmmac và raw socket). Chưa áp dụng.
+- Ngắt `eth1` mặc định ở CPU 0. Chuyển sang CPU 3 (`echo 8 > /proc/irq/58/smp_affinity`) chỉ giảm RTT max có tải từ 1087 xuống 722 µs; RTT không tải vẫn khoảng 140 µs (đường đi của stmmac và raw socket). Từ 2026-12-13 `S90ehmi` giữ hẳn CPU 3 cho EtherCAT (mục "Nhân A7 riêng" bên dưới).
 - Trên E907: `scan` chạy ngay sau `phy on` thì trả -1, vì link với slave cần khoảng 3 s sau khi PHY ra khỏi reset (`test_loopback.sh "wait 4" "scan" ...`). Firmware thật phải chờ link trước khi quét.
 - **Lỗi đã sửa (2026-12-13):** trong Linux, vòng `ecat` chạy khoảng 6400 chu kỳ/s thay vì 1000 và "wake late" in ra số âm. `app_core.c` tính hạn theo `esp_timer_get_time()` (tính từ lúc `ehmi` chạy), còn `osal_monotonic_sleep()` của SOEM Linux ngủ tới hạn tuyệt đối của `CLOCK_MONOTONIC` (tính từ lúc boot), nên hạn luôn ở quá khứ. `luckfox/soem/osal.c` giờ dùng mốc của `esp_timer` như port ESP (`esp_timer_epoch_us()`, LUME-PORT PATCH).
 - Mỗi lần master dừng khi bus ở OP, driver báo 0x821B; `ehmi` tự xoá khi đứng yên (khoảng 10 s), như trên ESP.
@@ -189,6 +189,23 @@ Người dùng chốt (2026-12-13): 4 nhân A7 chạy Linux và HMI, E907 lo to�
 - Ngủ trong chu kỳ: E907 có tick 1 ms; timer RISC-V ở 0x01a08000 thì timer 0 đang được Linux dùng làm clocksource, nên không dùng timer phần cứng. Hạn của mỗi chu kỳ được đặt ngay sau một tick (`e907_align_deadline()`): task chu kỳ ngủ bằng `vTaskDelay` tới tick đó rồi chỉ quay vòng khoảng 50 µs. Pha của tick học từ lần thức dậy nhanh nhất trong 256 lần. **Tick chạy lệch bộ đếm khoảng 30 ppm** (hạn tính theo bộ đếm trôi qua tick 30 µs mỗi giây), nên hạn được căn lại mỗi chu kỳ và chu kỳ đi theo tick.
 - Lệnh trên endpoint: `master`, rồi `topo`, `scan`, `accept`, `recheck`, `forget yes`, `stop`, `selftest`, `status`.
 - Kết quả với CL3B-EC507, 4 nhân A7 chạy tải nặng (`LOAD=1 test_loopback.sh "master" "wait 8" "accept" "wait 30" "status" "stop"`): scan, Accept, remap PDO, OP; 30 s với WKC 3/3, 0 lỗi WKC, 0 trễ chu kỳ, RTT 36–63 µs, đúng 1000 chu kỳ/s; `selftest` đạt (23 mục); `stop` rời OP. "Wake late max" là 225 µs mỗi giây, đều đặn: nghi do gửi dòng log qua RPMsg (**chưa kiểm**).
+
+### Nhân A7 riêng cho EtherCAT thay cho E907 (2026-12-13)
+
+Người dùng đổi ý (2026-12-13): EtherCAT chạy trên một nhân A7 riêng (CPU 3) thay vì E907; mã E907 (bước 3) vẫn ở trong repo để dự phòng.
+
+- `S90ehmi` (hàm `isolate()`) làm lúc khởi động, không cần reboot hay sửa bootargs: mọi IRQ, mặc định IRQ mới và workqueue unbound về CPU 0-2 (mask 7); IRQ của cổng EtherCAT (`eth1`, IRQ 58) về CPU 3; mọi task đang chạy `taskset` về CPU 0-2 (task mở sau đó kế thừa từ init); `ethtool -C eth1 rx-usecs 180`. ehmi tự gắn thread `ecat` vào CPU 3 (`EHMI_RT_CPU`, mặc định 3), các thread khác vào CPU 0-2. `EHMI_ISOLATE=0` trong `ehmi.env` thì bỏ qua. Đã thử sau reboot: mask 7, IRQ 58 ở CPU 3, rx-usecs 170, trên CPU 3 chỉ còn `ecat` và các kthread riêng của nhân đó.
+- `rx-usecs`: stmmac giữ khung nhận tới `rx-usecs` rồi mới ngắt (mặc định khoảng 1,7 ms, nên RTT không dưới khoảng 141 µs). Dưới khoảng 170 thì driver từ chối (EINVAL); 180 được đặt thành 170. Với 170–200 RTT min khoảng 62 µs.
+- Đo với CL3B-EC507, 1 ms, tải như bảng trên, 60 s:
+
+| | CPU 3 gắn, không cô lập | cô lập | cô lập + rx-usecs 170 |
+|---|---|---|---|
+| RTT max | 1087 µs | 644 µs | 510 µs |
+| Thức dậy trễ max | 210 µs | 187 µs | 170 µs |
+| WKC sai / trễ chu kỳ | 0 / 2 | 0 / 0 | 0 / 0 |
+
+- Sau reboot với `S90ehmi` mới, không tải: RTT 61–180 µs, thức dậy trễ ≤ 62 µs, 0 lỗi.
+- **Lỗi tìm thấy (2026-12-13, chưa sửa):** ehmi crash (SIGSEGV, thread `ecat_chk`) khi slave mất rồi trở lại. Tái hiện được: `ip link set eth1 down; ip link set eth1 up` lúc đang OP → "slave 1 lost" → "found" → crash vài giây sau. Core dump: `ecx_FPRD()` chép mailbox vào con trỏ NULL, gọi từ `ecx_mbxreceive()`. Đó là lỗi của SOEM upstream: khi slave trả mailbox error hay CoE Emergency (driver báo lỗi 0x821B sau khi mất link) giữa lúc `ecx_reconfig_slave()` gửi SDO của hook PO2SO, vòng thử lại đọc mailbox tiếp vào `mbxin` đã trả về pool (NULL). Upstream đã sửa ở commit 3ef94cf2 "fix(mbx): prevent NULL pointer dereference in retry loop" (2026-10-14), cùng 30 sửa lỗi khác (mailbox, CoE, SII, config, nicdrv; có 2 CVE). Cần cập nhật `components/soem/SOEM/` lên upstream mới (đang chờ người dùng đồng ý, vì thư mục đó không được sửa tay). Lần boot đầu tiên sau khi cài `S90ehmi` mới cũng mất slave khoảng 1 s sau OP rồi crash như vậy; nguyên nhân mất slave lúc boot chưa rõ (`eth1` không báo mất link). Vòng lặp của `S90ehmi` chạy lại ehmi sau 2 s và bus lên OP lại.
 
 ### Bước tiếp theo
 

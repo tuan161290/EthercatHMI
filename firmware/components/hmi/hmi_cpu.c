@@ -113,6 +113,7 @@ bool hmi_cpu_get(hmi_cpu_t *out)
     out->load[1] = r >> 8 & 0xFF;
     out->fps = r >> 16 & 0x7FFF;
     out->ncpu = 2;
+    out->rt_cpu = -1; /* core 1 stays on the CPU chip: "CPU core0 · core1" */
     out->cpu[0] = out->load[0];
     out->cpu[1] = out->load[1];
     return true;

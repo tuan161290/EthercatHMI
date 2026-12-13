@@ -18,7 +18,7 @@
 #include "machine_alarm.h"
 #include "machine_clock.h"
 
-#define CHIP_H        44    /* every pill of the title bar: mode switch, live reading, chips */
+#define CHIP_H        44    /* height of the title bar items: mode switch, live reading, status items */
 #define NAV_ITEM_W    84
 #define NAV_ITEM_H    76
 #define NAV_LABEL_PX  HMI_FS_SMALL
@@ -36,10 +36,13 @@ typedef enum {
     CHIP_CRITICAL,
 } chip_kind_t;
 
+/* A status item of the title bar: dot or icon, then text; no pill (user, 2026-12-13). Load items
+ * add one slot per value, each three digits wide, so a value going from 9 to 100 moves nothing. */
 typedef struct {
     lv_obj_t *obj;
     lv_obj_t *icon;   /* icon or dot */
     lv_obj_t *label;
+    lv_obj_t *val[HMI_CPU_MAX];
 } chip_t;
 
 typedef struct {
@@ -63,7 +66,7 @@ static nav_item_t s_nav[HMI_PAGE_COUNT];
 static lv_obj_t *s_badge, *s_badge_label; /* alarm count on the Alarms item */
 static lv_obj_t *s_page_area;
 static hmi_page_t s_page = HMI_PAGE_COUNT;
-static chip_t s_mode_chip, s_state_chip, s_bus_chip, s_cpu_chip, s_cop_chip;
+static chip_t s_mode_chip, s_state_chip, s_bus_chip, s_cpu_chip, s_rt_chip, s_cop_chip;
 static lv_obj_t *s_time, *s_date;
 static bool s_auto, s_running;
 static lv_obj_t *s_name, *s_user_name;             /* hidden with a machine: no room */
@@ -74,19 +77,13 @@ static lv_obj_t *s_live, *s_live_name, *s_live_value, *s_live_unit;
 
 static void chip_style(chip_t *c, chip_kind_t kind)
 {
-    static const struct {
-        uint32_t bg, fg;
-        lv_opa_t stroke_opa;
-    } k[] = {
-        [CHIP_NEUTRAL] = {HMI_WHITE, HMI_TEXT, HMI_STROKE_OPA},
-        [CHIP_SUCCESS] = {HMI_SUCCESS_BG, HMI_SUCCESS, LV_OPA_20},
-        [CHIP_CAUTION] = {HMI_CAUTION_BG, HMI_CAUTION, LV_OPA_20},
-        [CHIP_CRITICAL] = {HMI_CRITICAL_BG, HMI_CRITICAL, LV_OPA_20},
+    static const uint32_t fg[] = {
+        [CHIP_NEUTRAL] = HMI_TEXT,
+        [CHIP_SUCCESS] = HMI_SUCCESS,
+        [CHIP_CAUTION] = HMI_CAUTION,
+        [CHIP_CRITICAL] = HMI_CRITICAL,
     };
-    lv_obj_set_style_bg_color(c->obj, HMI_C(k[kind].bg), 0);
-    lv_obj_set_style_border_color(c->obj, kind == CHIP_NEUTRAL ? lv_color_black() : HMI_C(k[kind].fg), 0);
-    lv_obj_set_style_border_opa(c->obj, k[kind].stroke_opa, 0);
-    lv_obj_set_style_text_color(c->label, HMI_C(k[kind].fg), 0);
+    hmi_set_text_color(c->label, fg[kind]);
 }
 
 static void dot_color(lv_obj_t *dot, uint32_t color)
@@ -98,10 +95,6 @@ static void chip_create(chip_t *c, lv_obj_t *parent, bool with_icon)
 {
     c->obj = hmi_box(parent, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_height(c->obj, CHIP_H);
-    lv_obj_set_style_pad_hor(c->obj, 14, 0);
-    lv_obj_set_style_radius(c->obj, CHIP_H / 2, 0);
-    lv_obj_set_style_bg_opa(c->obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(c->obj, 1, 0);
     lv_obj_set_flex_align(c->obj, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (with_icon) {
         c->icon = hmi_icon(c->obj, HMI_ICON_SYNC, 18, HMI_TEXT);
@@ -113,6 +106,42 @@ static void chip_create(chip_t *c, lv_obj_t *parent, bool with_icon)
     }
     c->label = hmi_label(c->obj, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT);
     chip_style(c, CHIP_NEUTRAL);
+}
+
+/* Load item: dot, name, then `n` values "12   5   9 %", each value right aligned in a slot as wide
+ * as "100" (Open Sans figures are tabular, so any three digits fit): the values stand in columns. */
+static void load_chip_create(chip_t *c, lv_obj_t *parent, const char *name, int n)
+{
+    chip_create(c, parent, false);
+    lv_label_set_text(c->label, name);
+    lv_obj_t *nums = hmi_box(c->obj, LV_FLEX_FLOW_ROW, 6);
+    lv_obj_set_flex_align(nums, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_point_t sz;
+    lv_text_get_size(&sz, "100", hmi_font(HMI_FS_SMALL, HMI_REGULAR), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    for (int i = 0; i < n && i < HMI_CPU_MAX; i++) {
+        c->val[i] = hmi_label(nums, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT);
+        lv_obj_set_width(c->val[i], sz.x);
+        lv_obj_set_style_text_align(c->val[i], LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    hmi_label(nums, "%", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT);
+}
+
+/* Shows the first `n` values of a load item; the other slots are hidden. */
+static void load_chip_set(chip_t *c, const unsigned *pct, int n)
+{
+    char v[8];
+    for (int i = 0; i < HMI_CPU_MAX && c->val[i]; i++) {
+        const bool on = i < n;
+        hmi_show(c->val[i], on);
+        if (on) {
+            if (pct) {
+                snprintf(v, sizeof(v), "%u", pct[i] > 100 ? 100 : pct[i]);
+            } else {
+                snprintf(v, sizeof(v), "\xE2\x80\x94");
+            }
+            hmi_set_text(c->val[i], v);
+        }
+    }
 }
 
 static void segment_style(lv_obj_t *seg, bool selected, uint32_t fill)
@@ -201,35 +230,50 @@ static void update_bus_chip(void)
     dot_color(s_bus_chip.icon, dot);
 }
 
-/* Load of every CPU over the last second: core 0 (HMI, Wi-Fi, SOEM mailbox) and core 1 (EtherCAT
- * cycle) on the ESP32-P4, CPU 0-3 on the Luckfox Lume (CPU 3 runs EtherCAT). A second chip shows the
- * Lume's real-time coprocessor (E907) when the board has one. */
+static uint32_t load_dot(unsigned pct)
+{
+    return pct >= CPU_CRITICAL_PCT ? HMI_CRITICAL : pct >= CPU_CAUTION_PCT ? HMI_CAUTION : HMI_SUCCESS;
+}
+
+/* Load of every CPU over the last sample: core 0 (HMI, Wi-Fi, SOEM mailbox) and core 1 (EtherCAT
+ * cycle) on the ESP32-P4. On the Luckfox Lume the CPU chip shows the CPUs of Linux and the HMI, and
+ * the CPU kept for EtherCAT has a chip of its own ("EtherCAT CPU 3 · n %"); a third chip shows the
+ * real-time coprocessor (E907) while it runs or after it crashed. */
 static void update_cpu_chip(void)
 {
     hmi_cpu_t cpu;
     char text[48];
-    uint32_t dot = HMI_RING;
     const bool ok = hmi_cpu_get(&cpu);
+    const int rt = ok ? cpu.rt_cpu : -1;
     if (!ok) {
-        snprintf(text, sizeof(text), "CPU \xE2\x80\x94");
+        load_chip_set(&s_cpu_chip, NULL, 1);
+        dot_color(s_cpu_chip.icon, HMI_RING);
     } else {
-        int n = snprintf(text, sizeof(text), "CPU");
-        unsigned worst = 0;
-        for (int i = 0; i < cpu.ncpu && i < HMI_CPU_MAX && n < (int)sizeof(text); i++) {
-            n += snprintf(text + n, sizeof(text) - (size_t)n, i ? " \xC2\xB7 %u" : " %u", cpu.cpu[i]);
-            worst = cpu.cpu[i] > worst ? cpu.cpu[i] : worst;
+        unsigned pct[HMI_CPU_MAX], worst = 0;
+        int n = 0;
+        for (int i = 0; i < cpu.ncpu && i < HMI_CPU_MAX; i++) {
+            if (i != rt) {
+                pct[n++] = cpu.cpu[i];
+                worst = cpu.cpu[i] > worst ? cpu.cpu[i] : worst;
+            }
         }
-        if (n < (int)sizeof(text)) {
-            snprintf(text + n, sizeof(text) - (size_t)n, " %%");
-        }
-        dot = worst >= CPU_CRITICAL_PCT ? HMI_CRITICAL : worst >= CPU_CAUTION_PCT ? HMI_CAUTION : HMI_SUCCESS;
+        load_chip_set(&s_cpu_chip, pct, n);
+        dot_color(s_cpu_chip.icon, load_dot(worst));
     }
-    hmi_set_text(s_cpu_chip.label, text);
-    dot_color(s_cpu_chip.icon, dot);
+
+    hmi_show(s_rt_chip.obj, rt >= 0 && rt < HMI_CPU_MAX);
+    if (rt >= 0 && rt < HMI_CPU_MAX) {
+        snprintf(text, sizeof(text), "EtherCAT CPU %d", rt);
+        hmi_set_text(s_rt_chip.label, text);
+        const unsigned v = cpu.cpu[rt];
+        load_chip_set(&s_rt_chip, &v, 1);
+        dot_color(s_rt_chip.icon, load_dot(v));
+    }
 
     const hmi_cop_state_t cop = ok ? cpu.cop : HMI_COP_NONE;
-    hmi_show(s_cop_chip.obj, cop != HMI_COP_NONE);
-    if (cop != HMI_COP_NONE) {
+    const bool show_cop = cop == HMI_COP_RUNNING || cop == HMI_COP_CRASHED;
+    hmi_show(s_cop_chip.obj, show_cop);
+    if (show_cop) {
         snprintf(text, sizeof(text), "%s %s", cpu.cop_name,
                  cop == HMI_COP_RUNNING ? "running" : cop == HMI_COP_CRASHED ? "crashed" : "off");
         hmi_set_text(s_cop_chip.label, text);
@@ -321,13 +365,20 @@ static void shell_timer_cb(lv_timer_t *t)
     }
     update_clock();
     update_bus_chip();
-    update_cpu_chip();
     update_badge();
+}
+
+/* Faster than the shell timer: the Lume samples the CPU load every 250 ms. The setters change only
+ * what differs, so an unchanged sample draws nothing. */
+static void cpu_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    update_cpu_chip();
 }
 
 /* ---- Title bar ---- */
 
-/* White pill with the stroke of the chips */
+/* White pill with a hairline stroke: the Auto / Manual switch, the only control of the title bar */
 static lv_obj_t *bar_pill(lv_obj_t *bar, int32_t w, int32_t gap)
 {
     lv_obj_t *p = hmi_box(bar, LV_FLEX_FLOW_ROW, gap);
@@ -365,8 +416,9 @@ static void mode_switch_create(lv_obj_t *bar)
 /* The machine's live reading: name, then value and unit at the right end */
 static void live_create(lv_obj_t *bar)
 {
-    s_live = bar_pill(bar, LIVE_W, 5);
-    lv_obj_set_style_pad_hor(s_live, 16, 0);
+    s_live = hmi_box(bar, LV_FLEX_FLOW_ROW, 5); /* plain text like the status items, no pill */
+    lv_obj_set_size(s_live, LIVE_W, CHIP_H);
+    lv_obj_set_flex_align(s_live, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     s_live_name = hmi_label(s_live, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     hmi_spacer(s_live);
     s_live_value = hmi_label(s_live, "", HMI_FS_LARGE, HMI_SEMIBOLD, HMI_TEXT);
@@ -393,13 +445,15 @@ static void title_bar_create(lv_obj_t *scr)
     mode_switch_create(bar);
     live_create(bar);
 
-    lv_obj_t *chips = hmi_box(bar, LV_FLEX_FLOW_ROW, 8);
+    lv_obj_t *chips = hmi_box(bar, LV_FLEX_FLOW_ROW, 24);
     lv_obj_set_flex_grow(chips, 1);
     lv_obj_set_flex_align(chips, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     chip_create(&s_mode_chip, chips, true);
     chip_create(&s_state_chip, chips, false);
     chip_create(&s_bus_chip, chips, false);
-    chip_create(&s_cpu_chip, chips, false);
+    load_chip_create(&s_cpu_chip, chips, "CPU", HMI_CPU_MAX);
+    load_chip_create(&s_rt_chip, chips, "EtherCAT CPU", 1);
+    hmi_show(s_rt_chip.obj, false);
     chip_create(&s_cop_chip, chips, false);
     hmi_show(s_cop_chip.obj, false);
 
@@ -657,6 +711,7 @@ void hmi_shell_create(void)
     update_cpu_chip();
     update_badge();
     lv_timer_create(shell_timer_cb, 500, NULL);
+    lv_timer_create(cpu_timer_cb, 250, NULL);
     lv_timer_create(live_timer_cb, LIVE_MS, NULL);
     hmi_shell_show(HMI_PAGE_MAIN);
 }

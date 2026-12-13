@@ -123,18 +123,20 @@ typedef enum {
     HMI_COP_CRASHED,
 } hmi_cop_state_t;
 
-/** CPU load and LVGL frame rate over the last second (hmi_cpu.c; luckfox/hmi/hmi_lume.c). */
+/** CPU load and LVGL frame rate over the last sample: 1 s on the ESP32-P4 (hmi_cpu.c), 250 ms on the
+ *  Luckfox Lume (luckfox/hmi/hmi_lume.c). */
 typedef struct {
     uint8_t load[2]; /*!< Busy share of core 0 and core 1, % (time outside the idle task). On the
                           Lume: the mean of the other CPUs and the EtherCAT CPU */
     uint16_t fps;    /*!< Frames LVGL rendered; 0 while nothing on the screen changes */
     uint8_t ncpu;    /*!< CPUs in cpu[]: 2 on the ESP32-P4, 4 on the Lume */
     uint8_t cpu[HMI_CPU_MAX]; /*!< Busy share of each CPU, % */
+    int8_t rt_cpu;            /*!< CPU kept for EtherCAT, shown on a chip of its own; -1: none (ESP32-P4) */
     hmi_cop_state_t cop;      /*!< coprocessor state, HMI_COP_NONE without one */
     char cop_name[8];         /*!< "E907" */
 } hmi_cpu_t;
 
-/** @return false until the first second after hmi_start() has been measured. Any task. */
+/** @return false until the first sample after hmi_start(). Any task. */
 bool hmi_cpu_get(hmi_cpu_t *out);
 
 /** Longest LVGL refresh (layout and drawing) since the last call, us; the call starts a new
