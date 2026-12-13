@@ -30,9 +30,9 @@
 #define LUME_UI_H_RES 1280
 #define LUME_UI_V_RES 720
 #define LUME_PANEL_NAME "9-DSI-TOUCH-B"
-/* Background: a soft diagonal gradient instead of the solid grey (user, 2026-12-13). Needs the
+/* Background: a soft mesh gradient picture instead of the solid grey (user, 2026-12-13). Needs the
  * 32-bit rendering of this build (no banding, no dithering); the ESP boards keep the solid grey.
- * Colours in components/hmi/hmi_shell.c (HMI_BG_GRAD_*). */
+ * Picture in components/hmi/hmi_background.c. */
 #define CONFIG_HMI_BG_GRADIENT 1
 
 /* Touch: the evdev node whose name contains this ("gt9xx" vendor driver), or env EHMI_TOUCH_DEV

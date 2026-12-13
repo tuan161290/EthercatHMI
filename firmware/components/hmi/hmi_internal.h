@@ -28,14 +28,14 @@
 /* Three layers, as in Windows 11: solid grey background, white cards, controls (docs/HMI_THEME.md 2). */
 #define HMI_BG            (0x010101u * ((CONFIG_HMI_BG_LEVEL * 255 + 50) / 100)) /* 80 %: #CCCCCC */
 #define HMI_CONTROL       0xFBFBFB /* text field fill, one step off the white card */
-/* Background gradient instead of the solid grey (CONFIG_HMI_BG_GRADIENT, Luckfox Lume only; user,
- * 2026-12-13): only with 32-bit rendering (an RGB565 gradient bands; the dithered one of 2026-10-10
- * flickered on the ESP panel). On it the cards are white at 80 %, so the gradient shows through
- * (user, 2026-12-13); dialogs and drop-down lists stay opaque. */
-#define HMI_BG_GRADIENT_ON (CONFIG_HMI_BG_GRADIENT && LV_COLOR_DEPTH == 32 && LV_USE_DRAW_SW_COMPLEX_GRADIENTS && \
-                            LV_GRADIENT_MAX_STOPS >= 3)
+/* Mesh gradient picture instead of the solid grey (CONFIG_HMI_BG_GRADIENT, Luckfox Lume only; user,
+ * 2026-12-13; hmi_background.c): only with 32-bit rendering (an RGB565 gradient bands; the dithered
+ * one of 2026-10-10 flickered on the ESP panel). On it the cards are white at 50 %, so the picture
+ * shows through (user, 2026-12-13: at 80 % they still looked opaque); dialogs and drop-down lists
+ * stay opaque. */
+#define HMI_BG_GRADIENT_ON (CONFIG_HMI_BG_GRADIENT && LV_COLOR_DEPTH == 32)
 #if HMI_BG_GRADIENT_ON
-#define HMI_CARD_OPA      LV_OPA_80
+#define HMI_CARD_OPA      LV_OPA_50
 #else
 #define HMI_CARD_OPA      LV_OPA_COVER
 #endif
@@ -446,6 +446,10 @@ esp_err_t hmi_display_light(void);
 
 /** Frame buffer of `panel` for the console command 'screenshot' (hmi_screenshot.c). */
 void hmi_screenshot_init(esp_lcd_panel_handle_t panel);
+#if HMI_BG_GRADIENT_ON
+/* Screen background picture, computed on the first call (hmi_background.c); NULL without memory. */
+const lv_image_dsc_t *hmi_background_image(void);
+#endif
 
 /** Rotated panel (BOARD_LCD_ROTATION != 0): LVGL display with two frame buffers and PPA rotation,
  * tear-free (hmi_present.c). Needs the DPI panel made with num_fbs = 2. LVGL lock held. */

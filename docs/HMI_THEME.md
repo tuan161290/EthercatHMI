@@ -21,7 +21,7 @@ Mockup: https://claude.ai/artifact/GgcWLcopMKjc9ibk3oUBFo (riêng tư). Mỗi ar
 
 | Token | Giá trị |
 |---|---|
-| Nền | Mockup: gradient hồng cam / xanh mint / xanh lam nhạt trên `#F3F4F4`. **Firmware: xám đặc `#CCCCCC`**, không gradient, không dithering (người dùng chốt 2026-10-10). Mức xám là `CONFIG_HMI_BG_LEVEL` = 80 % của trắng. **Riêng Luckfox Lume (2026-12-13):** LVGL vẽ 32 bit, nền là gradient chéo 3 màu (`CONFIG_HMI_BG_GRADIENT`), thẻ trắng 80 % (`HMI_CARD_OPA`), hộp thoại vẫn đặc |
+| Nền | Mockup: gradient hồng cam / xanh mint / xanh lam nhạt trên `#F3F4F4`. **Firmware: xám đặc `#CCCCCC`**, không gradient, không dithering (người dùng chốt 2026-10-10). Mức xám là `CONFIG_HMI_BG_LEVEL` = 80 % của trắng. **Riêng Luckfox Lume (2026-12-13):** LVGL vẽ 32 bit, nền là ảnh mesh gradient theo ảnh mẫu của người dùng (trắng góc trên trái, hồng và tím nhạt phía trên, xanh da trời phía dưới; `CONFIG_HMI_BG_GRADIENT`, `hmi_background.c`), thẻ trắng 50 % (`HMI_CARD_OPA`), hộp thoại vẫn đặc |
 | Chữ chính / phụ / disabled | `#1B1B1B` / `#5D5D5D` / `#A0A0A0` |
 | Accent | `#107C41` (xanh lá như ảnh tham chiếu); tint = accent 10 % |
 | Thẻ (card) | **trắng đặc `#FFFFFF`**, viền 1 px đen 6 %, bo 8 px |

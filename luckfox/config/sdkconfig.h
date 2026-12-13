@@ -67,6 +67,7 @@
 #define CONFIG_LV_DRAW_SW_SUPPORT_I1 1
 #define CONFIG_LV_DRAW_SW_I1_LUM_THRESHOLD 127
 #define CONFIG_LV_DRAW_SW_COMPLEX 1
+#define CONFIG_LV_GRADIENT_MAX_STOPS 2
 #define CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE 0
 #define CONFIG_LV_DRAW_SW_CIRCLE_CACHE_SIZE 4
 #define CONFIG_LV_DRAW_SW_ASM_NONE 1
@@ -172,11 +173,8 @@
 #define CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG 1
 #define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 1200
 /* LVGL renders 32-bit XRGB8888, the frame buffer's own format (the ESP boards render RGB565 for
- * their RGB565 panels): smooth gradients without dithering (user, 2026-12-13). */
+ * their RGB565 panels): the background picture without banding or dithering (user, 2026-12-13). */
 #define CONFIG_LV_COLOR_FORMAT_XRGB8888 1
 #define CONFIG_LV_COLOR_DEPTH_UNSET 1
 #define CONFIG_LV_COLOR_DEPTH 32
-/* The background gradient (CONFIG_HMI_BG_GRADIENT in lume_config.h): diagonal, three stops. */
-#define CONFIG_LV_USE_DRAW_SW_COMPLEX_GRADIENTS 1
-#define CONFIG_LV_GRADIENT_MAX_STOPS 3
 #include "lume_config.h"
