@@ -91,7 +91,7 @@ Máy không có xi lanh đầu đo, cảm biến phôi hay cửa che, cũng khô
 - **Bàn thử lúc đầu chưa có cảm biến gốc** (đến tối 2026-11-30 thì homing bằng cảm biến đã chạy được trên máy): homing method 19 quay hơn 22 vòng mà không gặp công tắc, bit Home switch trong 0x60FD không lần nào bật, nên phải dừng tay. Khi `home on`, homing của chu trình đầu sau khi bật máy và của ORG sẽ báo R04 sau T07. Trên máy thật cần cảm biến gốc. Khi driver mất điện, vị trí của encoder tương đối bắt đầu lại từ chỗ trục đang đứng, nên không có gốc thì các điểm teach mất ý nghĩa.
 - **Chưa chạy trên trục thật.**
 
-**Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Sau một chu trình master thì không đèn nào sáng. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 10 chu trình.
+**Kết quả:** đèn OK hoặc NG (Y0/Y1) giữ nguyên đến lần start sau. Sau một chu trình master thì không đèn nào sáng. Còi (Y9) kêu T04 khi NG. Bộ đếm tổng/OK/NG được lưu vào machine store sau mỗi 100 chu trình, hoặc 1 giờ sau lần lưu trước nếu có chu trình mới (người dùng, 2026-12-13: giảm số lần ghi flash). Mất điện có thể mất tối đa 99 chu trình chưa lưu; trước khi nạp firmware hoặc tắt máy có chủ ý, chạy `seq count save`.
 
 **Dừng:**
 - Nút Stop trên trang Main hoặc `seq stop` trong lúc chạy: trục dừng theo ramp, kết quả ABORTED, về bước 0.

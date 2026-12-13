@@ -43,7 +43,10 @@ static const char *TAG = "seq";
 #define MST_KEY         "rot_mst"
 #define CFG_VERSION     1
 #define MST_VERSION     2       /* 1: one deviation for all points (taken over) */
-#define CNT_SAVE_EVERY  10      /* cycles between two saves of the counters */
+/* Counters are saved after this many cycles, or an hour after the last save if a cycle was counted
+ * since (user, 2026-12-13: fewer flash writes; up to 99 cycles may be lost at a power cut). */
+#define CNT_SAVE_EVERY  100
+#define CNT_SAVE_US     (3600LL * 1000000)
 #define DEFAULT_UPR     10000u  /* units per revolution when the drive reports none (as hmi_axis.c) */
 #define ENABLE_TIMEOUT_MS 3000
 #define RECOVER_MS      1000
@@ -124,6 +127,7 @@ static uint32_t s_enable_ms;    /* ST_ENABLE: next servo-on try, ms in the step 
 static int s_axis = -1;         /* index into s_axes.axis[] */
 static int64_t s_cycle_t0;
 static uint32_t s_unsaved;      /* cycles since the counters were saved */
+static int64_t s_cnt_saved_us;  /* when the counters were last saved (or start-up) */
 static int64_t s_buzz_until;    /* NG buzzer */
 static int64_t s_alarm_t;       /* when the alarm came, for the alarm buzzer */
 static uint32_t s_read_seq;     /* field gauge_seq at the last sample */
@@ -223,6 +227,8 @@ static bool master_valid(void)
     return v;
 }
 
+static int64_t now_us(void);
+
 static void counters_save(void)
 {
     counters_t c = { .version = 1 };
@@ -233,6 +239,7 @@ static void counters_save(void)
     xSemaphoreGive(s_lock);
     if (machine_store_save(CNT_KEY, &c, sizeof c) == ESP_OK) {
         s_unsaved = 0;
+        s_cnt_saved_us = now_us();
     }
 }
 
@@ -1395,6 +1402,9 @@ static void seq_task(void *arg)
         field_read(&s_field);
         ecat_axes_read(&s_axes);
         find_axis(&c);
+        if (s_unsaved > 0 && now_us() - s_cnt_saved_us >= CNT_SAVE_US) {
+            counters_save();
+        }
         /* Teach points: while idle, once a second (Manual > Teaching may have changed them). */
         if (s_step == ST_IDLE && now_us() - pts_loaded > 1000000) {
             const char *names[1] = { c.axis };
@@ -1794,6 +1804,13 @@ static int cmd_seq(int argc, char **argv)
         printf("counters cleared\n");
         return 0;
     }
+    if (argc >= 3 && strcmp(argv[1], "count") == 0 && strcmp(argv[2], "save") == 0) {
+        const uint32_t n = s_unsaved;
+        counters_save();
+        printf("%s (%lu cycle(s) were not saved yet)\n", s_unsaved == 0 ? "counters saved" : "save failed",
+               (unsigned long)n);
+        return 0;
+    }
     if (argc >= 2) {
         printf("seq                  state, last result, IO\n"
                "seq start|stop|reset start as the two buttons (no two-hand check); stop, reset as the HMI\n"
@@ -1803,7 +1820,8 @@ static int cmd_seq(int argc, char **argv)
                "seq cfg [...]        settings and timers\n"
                "seq out <hex>|off    output test while idle (bit n = P002n)\n"
                "seq mode auto|manual as the Auto / Manual switch of the Main page\n"
-               "seq count reset      clear the OK/NG counters\n");
+               "seq count reset      clear the OK/NG counters\n"
+               "seq count save       save the counters now (before a flash or power-off)\n");
         return 1;
     }
     seq_status_t s;
