@@ -103,6 +103,7 @@ Người dùng thay board Guition trên máy rotary bằng board này; hai cáp 
 
 - App rotary bản `main` mới (bus EtherCAT đã chuyển sang `ecat_master.c`) chạy: CL3B-EC507 khớp topology đã lưu, **OP với WKC 3/3**, RTT 62–72 µs, trễ đánh thức tối đa 1 µs, 0 overrun.
 - Màn đổi sang xoay 270°.
-- **PLC và đầu đo không được nhận:** `usb regs` cho thấy cổng HS của P4 không có thiết bị nào (`HPRT conn 0`, D+ và D- đều 0), dù FSLSSupp đã đặt. Nguyên nhân có lẽ là jumper "USB OTG" (mục 2): cáp ở cổng 2–4 chỉ chạy khi jumper ở bên DEVICE. **Chưa xác minh.**
+- Lúc đầu PLC và đầu đo không được nhận: `usb regs` cho thấy cổng HS của P4 không có thiết bị nào (`HPRT conn 0`, D+ và D- đều 0).
+- Người dùng đổi jumper "USB OTG" rồi bật lại: hub CH334F lên ở Full Speed (`HPRT conn 1 ena 1 speed full`), hai cáp PL2303 (067b:23a3) ở cổng 1 và 2 **của hub** (số cổng trong `usb info` là cổng của CH334F, không phải số in trên board). PLC trả lời ở 115200 (222 lần, 0 lỗi; D0000 = 0x0001: EMG nhả), DL-RS1A ở 38400 (870 lần đọc, 0 lỗi, +13.5860). Vị trí jumper cuối cùng do người dùng đặt; theo FAQ đó là bên DEVICE (chưa xác nhận bằng mắt).
 - Kho cài đặt của board này không có dữ liệu của máy rotary (điểm dạy P01–P05, `rot_cfg`, `rot_wrk`, `rot_mst`, bộ đếm): chúng nằm trên board Guition. Bản sao gần nhất trên PC là `D:\esp\backup\e8f60aeb3931\mstore_20261205.bin` (2026-12-05).
 - Không có RTC: alarm W001 "Clock not set" cho đến khi Wi-Fi + NTP đặt giờ hoặc `tools/set_clock.py`.
