@@ -89,7 +89,7 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 - Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_LAN_IF` (eth0), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
 - Nối dây: `eth0` vào mạng LAN (SSH, deploy, NTP), `eth1` vào cổng IN của slave EtherCAT đầu tiên. **Chưa kiểm** cổng RJ45 nào trên board là `eth0`/`eth1`.
-- **Board của người dùng hiện cắm ngược** (2026-12-13): cáp PC/LAN ở `eth1` (192.168.249.78, SSH), `eth0` không có cáp. Vì vậy `/opt/ehmi/ehmi.env` có `EHMI_ECAT_IF=eth0`, `EHMI_LAN_IF=eth1` (để SOEM không chiếm cổng SSH). Đổi lại cáp thì xoá hai dòng đó.
+- Dây trên board của người dùng: đã đổi đúng ngày 2026-12-13. LAN/SSH ở `eth0` (DHCP từ PC, 192.168.249.79), `eth1` để cho EtherCAT. `ehmi.env` không còn dòng đổi cổng nào (trước đó cáp PC cắm ở `eth1`, nên đã tạm đặt `EHMI_ECAT_IF=eth0`, `EHMI_LAN_IF=eth1`). **Đừng** đặt `EHMI_ECAT_IF` là cổng SSH: lúc khởi động `S90ehmi` sẽ xoá IP của cổng EtherCAT.
 - Thay chương trình: chép vào `/opt/ehmi/ehmi`, rồi `/etc/init.d/S90ehmi restart`.
 - Chụp màn hình: `echo screenshot > /run/ehmi.cmd`, lấy phần log mới của `/var/log/ehmi.log` về PC thành file, rồi `python firmware/tools/screenshot.py <file> out.png`.
 
@@ -110,6 +110,11 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
   - GMAC0 = `eth0`: PHY địa chỉ 1, reset PC11.
   - **Cả hai PHY nằm trên `mdio0`, bus MDIO của GMAC0.** Vì vậy MDIO thuộc về Linux. Từ Linux đọc/ghi PHY 2 bằng `phytool read eth0/2/<reg>`.
 - Kernel có AW remoteproc, `rpmsg_ctrl` và PREEMPT. Kernel **không có** `/dev/mem`, RPBUF, rpmsg char hay UIO, nên Linux và E907 nói chuyện qua RPMsg: `echo <tên> > /sys/class/rpmsg/rpmsg_ctrl-e907_rproc@1a00000/open` tạo `/dev/rpmsgN`.
+- **E907 không có RAM hay flash riêng.** Nó nằm trong cùng chip T153 và dùng chung DDR 128 MB với các nhân A7:
+  - Device tree của Lume giữ cho nó khoảng 6,3 MB DDR: `e907_dram@421c5000` 3 MB, `e907_mem_fw@46000000` 2 MB, `e907_rpbuf` 0,5 MB, vdev/vring khoảng 0,8 MB. Đọc trong `/proc/device-tree/reserved-memory` trên board, 2026-12-13.
+  - Ngoài DDR chỉ có SRAM trong chip: device tree có `riscvsram0@40000` (0x2C000 byte, khoảng 176 KB). Datasheet T153 v0.91 mục 3.2.2 chỉ ghi "160 KB SRAMC, mainly used for boot0, hibernation and wakeup". **Chưa kiểm** hai con số này có nói về cùng một vùng không.
+  - Firmware nằm trên SPI NAND chung: volume UBI `riscv0` của image gốc, hoặc file trong `/lib/firmware`. Remoteproc của Linux (hay U-Boot) nạp nó vào DDR rồi mới chạy E907.
+  - Hệ quả: Linux không chen được vào chương trình của E907. Nhưng E907 vẫn tranh bus DDR với các nhân A7; đo khi A7 đầy tải vẫn chỉ lệch ±3 µs. Linux reboot hay dừng remoteproc thì E907 cũng dừng.
 - Vùng nhớ không cache của E907 chỉ có 100 KB, và các ví dụ ethernet của SDK đã chiếm khoảng 98 KB. Project của mình tắt `HAL_TEST_ETHERNET` và dùng 38 KB.
 
 ### Firmware thử (`luckfox/e907/src/ehmi_e907.c`)
@@ -138,7 +143,7 @@ Người dùng muốn vòng EtherCAT chạy trên nhân RISC-V E907 (FreeRTOS) c
 
 ### Bước tiếp theo
 
-1. Thử với slave thật. Cần **đổi dây**: hiện SSH đi qua `eth1` vì cáp PC cắm vào cổng đó. Cáp LAN phải sang cổng `eth0`, slave cắm vào cổng `eth1`, và đặt IP cho `eth0`.
+1. Thử với slave thật: cắm slave vào cổng `eth1`. Dây LAN đã sang `eth0` (2026-12-13).
 2. Port SOEM lên E907 (`nicdrv` trên `hal_dwmac_*`, OSAL trên FreeRTOS), rồi `ecat_axis`, `ecat_io`, topology và SDO.
 3. Phía Linux: thay các lệnh gọi ecat bằng proxy qua RPMsg (snapshot trạng thái khoảng 50 Hz, lệnh từ HMI).
 4. Giao GMAC1 hẳn cho E907: tắt `gmac1` trong device tree của Linux. Khi đó E907 tự bật clock, chân và reset PHY. PHY tự đàm phán 100 full với slave nên không cần MDIO.
