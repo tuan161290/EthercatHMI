@@ -49,12 +49,13 @@ menu "Board"
     choice BOARD_LCD_ROTATION
         prompt "Screen rotation (portrait panel shown landscape)"
         depends on BOARD_WAVESHARE_P4_DEVKIT_101
-        default BOARD_LCD_ROTATION_90
+        default BOARD_LCD_ROTATION_270
         help
             The 10.1-DSI-TOUCH-A is an 800x1280 portrait panel; the HMI is laid out for
             landscape (1280x800). The picture is turned in the flush (PPA with
             CONFIG_LVGL_PORT_ENABLE_PPA); touch follows LVGL's display rotation. Pick the one
-            that puts the panel's connector where the enclosure needs it.
+            that puts the panel's connector where the enclosure needs it. 270 since 2026-12-13
+            (user: 90 was upside down in the machine).
 
         config BOARD_LCD_ROTATION_90
             bool "90 degrees"

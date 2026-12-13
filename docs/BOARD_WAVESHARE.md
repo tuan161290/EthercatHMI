@@ -28,7 +28,7 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
 | Màn hình | 7" 1024×600 ngang, JD9165 | 10.1" **800×1280 dọc**, JD9365, MIPI 2 lane | WS-PANEL |
 | Cảm ứng | GT911, RST 22, INT 21 | GT9271, **không có chân RST/INT** | WS-PANEL, WS-BSP |
 | Reset màn / đèn nền | GPIO0 / PWM GPIO23 | bộ điều khiển trong màn ở **I2C 0x45**: thanh ghi 0x95 bật nguồn, 0x96 độ sáng 0–255 | WS-JD dòng 133–142, WS-BSP |
-| USB host | cổng OTG HS, hub USB-C mua ngoài | hub **CH334F** trên board, 4 cổng Type-A; đường lên tên `USBHSD1` (có lẽ là OTG HS, **chưa xác minh**) | WS-SCH |
+| USB host | cổng OTG HS, hub USB-C mua ngoài | 4 cổng Type-A: cổng 1 nối thẳng P4, cổng 2–4 qua hub **CH334F**; **jumper** "USB OTG" chọn bên nào: "jumper cap on the HOST side, USB port 1 is enabled", "on the DEVICE side, USB ports 2-4 are enabled" (FAQ của WS-DOC, đọc 2026-12-13; sơ đồ có chip chuyển mạch FSUSB42UMX). Hai cáp RS232 cần hub, tức jumper bên DEVICE | WS-DOC FAQ, WS-SCH |
 | Nạp / console | USB-Serial-JTAG | **USB-Serial-JTAG** của P4: cổng Type-C người dùng cắm hiện ra là 303A:1001 (2026-12-12). Sơ đồ có chip CH343P, chưa rõ nối vào cổng nào | đo trên board, WS-SCH |
 | RTC | RX8025T ở 0x32 | không có chip ở 0x32 (log 2026-12-12: "no RTC at 0x32"), chỉ có chỗ cắm pin "RTC BAT" (**chưa xác minh** pin này nuôi gì) | WS-SCH, đo trên board |
 | Revision chip | v1.3 | **v3.2**, 400 MHz, flash GigaDevice 16 MB (esptool 2026-12-12) | đo trên board |
@@ -44,7 +44,7 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
   - DPI 80 MHz với thông số thời gian của `JD9365_800_1280_PANEL_60HZ_DPI_CONFIG`.
   - Bảng lệnh khởi tạo chép từ nhánh `#else` của WS-JD (dòng 1231–1454), tức bảng driver dùng cho màn 10.1-A.
   - Không dùng component của Waveshare: driver đó tự mở I2C_NUM_1 bằng API I2C cũ, sẽ đụng với bus I2C mình dùng cho cảm ứng.
-- **Xoay ngang và chống xé hình** (`components/hmi/hmi_present.c`, 2026-12-12): LVGL xoay 90° (Kconfig `BOARD_LCD_ROTATION`: 90 hoặc 270), toạ độ cảm ứng được LVGL xoay theo. Màn có **hai khung hình** (DPI `num_fbs = 2`).
+- **Xoay ngang và chống xé hình** (`components/hmi/hmi_present.c`, 2026-12-12): LVGL xoay 270° (Kconfig `BOARD_LCD_ROTATION`: 90 hoặc 270; mặc định 270 từ 2026-12-13, vì 90 bị ngược trên máy), toạ độ cảm ứng được LVGL xoay theo. Màn có **hai khung hình** (DPI `num_fbs = 2`).
   - PPA (phần cứng) xoay từng dải vẽ và ghi thẳng vào khung đang ẩn.
   - Vẽ xong một lượt thì đổi khung lúc màn quét lại, rồi PPA chép các vùng vừa đổi sang khung kia.
   - CPU không đụng vào khung hình.
@@ -54,7 +54,7 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
 - **Cảm ứng:** driver GT911, thử địa chỉ 0x5D rồi 0x14.
 - **Chip v3.x:** file defaults của board tắt `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` và chọn 400 MHz. Bootloader v3 với log INFO dài 0x61C0 byte, không vừa 0x6000 trước bảng phân vùng ở 0x8000, nên board này để log bootloader ở mức WARN.
 - **Nguồn xung PHY của DSI:** `phy_clk_src = 0` để IDF tự chọn theo revision (XTAL trên v3). `MIPI_DSI_PHY_CLK_SRC_DEFAULT` là nguồn của v1.x và làm chip v3.2 bị `abort()` trong `mipi_dsi_ll.h`.
-- **Console:** USB-Serial-JTAG như board Guition. Lệnh `screenshot` gửi khung hình gốc 800×1280 kèm `rot 90`, `tools/screenshot.py` xoay lại (1,4 s).
+- **Console:** USB-Serial-JTAG như board Guition. Lệnh `screenshot` gửi khung hình gốc 800×1280 kèm `rot 270`, `tools/screenshot.py` xoay lại (1,4 s).
 - **Simulator:** `FW_APP=rotary FW_BUILD=D:/esp/build/ehmi_rotary_ws101 SIM_BUILD=D:/esp/build/hmi_sim_ws101 python firmware/tools/hmi_sim/sim_build.py run main ...` render ở 1280×800. Mọi trang hiển thị được (2026-12-12). Bố cục chỉ co giãn từ bản 1024×600, chưa chỉnh riêng cho màn lớn.
 
 ## 4. Build
@@ -96,3 +96,13 @@ python -m esptool --chip esp32p4 -p COM15 -b 921600 --before default-reset --aft
 - Bộ điều khiển màn ở 0x45 trả lời; `LCD ID 93 65 04` (JD9365); PPA xoay; cảm ứng GT9271 (`TouchPad_ID 0x39 0x32 0x37`, tức "927") ở **0x5D**.
 - HMI lên ở 1280×800 sau 2,6 s, RAM trong còn trống 268 KB lúc "HMI up"; `mem` sau khởi động: 150 KB trống, khối lớn nhất 104 KB.
 - Chưa kiểm tra: hình trên màn có đúng hướng và đúng màu không, chạm có đúng chỗ không, hub USB với cáp PL2303, EtherCAT, Wi-Fi, pin RTC.
+
+## 7. Kết quả trên máy (2026-12-13)
+
+Người dùng thay board Guition trên máy rotary bằng board này; hai cáp PL2303 cắm vào cổng Type-A của board.
+
+- App rotary bản `main` mới (bus EtherCAT đã chuyển sang `ecat_master.c`) chạy: CL3B-EC507 khớp topology đã lưu, **OP với WKC 3/3**, RTT 62–72 µs, trễ đánh thức tối đa 1 µs, 0 overrun.
+- Màn đổi sang xoay 270°.
+- **PLC và đầu đo không được nhận:** `usb regs` cho thấy cổng HS của P4 không có thiết bị nào (`HPRT conn 0`, D+ và D- đều 0), dù FSLSSupp đã đặt. Nguyên nhân có lẽ là jumper "USB OTG" (mục 2): cáp ở cổng 2–4 chỉ chạy khi jumper ở bên DEVICE. **Chưa xác minh.**
+- Kho cài đặt của board này không có dữ liệu của máy rotary (điểm dạy P01–P05, `rot_cfg`, `rot_wrk`, `rot_mst`, bộ đếm): chúng nằm trên board Guition. Bản sao gần nhất trên PC là `D:\esp\backup\e8f60aeb3931\mstore_20261205.bin` (2026-12-05).
+- Không có RTC: alarm W001 "Clock not set" cho đến khi Wi-Fi + NTP đặt giờ hoặc `tools/set_clock.py`.

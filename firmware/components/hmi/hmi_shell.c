@@ -249,7 +249,7 @@ static void update_cpu_chip(void)
         load_chip_set(&s_cpu_chip, NULL, 1);
         dot_color(s_cpu_chip.icon, HMI_RING);
     } else {
-        unsigned pct[HMI_CPU_MAX], worst = 0;
+        unsigned pct[HMI_CPU_MAX] = { 0 }, worst = 0;
         int n = 0;
         for (int i = 0; i < cpu.ncpu && i < HMI_CPU_MAX; i++) {
             if (i != rt) {
