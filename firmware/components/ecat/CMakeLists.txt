@@ -17,7 +17,8 @@ idf_component_register(
         "ecat_sdo_service.c"
         "ecat_busview.c"
         "ecat_selftest.c"
+        "ecat_master.c"
     INCLUDE_DIRS "include"
     REQUIRES soem esp_common freertos
-    PRIV_REQUIRES nvs_flash esp_rom log
+    PRIV_REQUIRES nvs_flash esp_rom log esp_timer
 )
