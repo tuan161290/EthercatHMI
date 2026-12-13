@@ -50,6 +50,16 @@ SKU 30560 = ESP32-P4-Module-DEV-KIT (trang sản phẩm). Màn hình mua riêng.
   - CPU không đụng vào khung hình.
   - Lý do: với một khung, lớp tối của hộp thoại hiện dần từ trên xuống (người dùng báo 2026-12-12), vì vẽ lại toàn màn mất 110–170 ms (`bench`).
   - Đo trên board sau khi đổi: mỗi lần vẽ chậm hơn 15–30 ms (chờ đổi khung); RAM trong trống lúc "HMI up" 391 KB, trước là 268 KB (bỏ bộ đệm xoay của `esp_lvgl_port`); thêm 2 MB PSRAM cho khung thứ hai.
+  - Lệnh chép vùng vừa vẽ sang khung kia được xếp hàng cho PPA (`PPA_TRANS_MODE_NON_BLOCKING`), LVGL không chờ (2026-12-13). PPA chạy các lệnh theo thứ tự, nên lần xoay đầu của khung sau luôn đến sau lệnh chép.
+  - Đo vẽ lại cả màn (`bench 2`, gắn tạm bộ đo vào `flush_cb`, máy ở Auto nên chỉ Main và Alarms vẽ lại cả màn), 2026-12-13:
+
+    | | Main | Alarms | Chép khung (LVGL chờ) |
+    |---|---|---|---|
+    | Chép chặn (trước) | 173 ms | 143–156 ms | 29 ms |
+    | LVGL vẽ bằng 2 luồng (`LV_OS_FREERTOS`, 2 draw unit, ưu tiên 2) | 196 ms | 194 ms | 29 ms |
+    | **Chép xếp hàng (đang dùng)** | **151 ms** | **121 ms** | 0,4 ms |
+
+    Một lần vẽ lại cả màn còn lại: khoảng 30–50 ms bố cục trước dải đầu, 70–78 ms vẽ 17 dải (CPU), 12 ms PPA xoay, 0–12 ms chờ đổi khung. Vẽ bằng 2 luồng chậm hơn nên không dùng. Cả ba lần đo, chu kỳ EtherCAT (CL3B, OP) đều giữ RTT tối đa 101–124 µs, trễ đánh thức ≤ 6 µs, 0 overrun.
 - **Đèn nền:** ghi thanh ghi 0x96, tắt cho đến khi có khung hình đầu tiên.
 - **Cảm ứng:** driver GT911, thử địa chỉ 0x5D rồi 0x14.
 - **Chip v3.x:** file defaults của board tắt `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` và chọn 400 MHz. Bootloader v3 với log INFO dài 0x61C0 byte, không vừa 0x6000 trước bảng phân vùng ở 0x8000, nên board này để log bootloader ở mức WARN.

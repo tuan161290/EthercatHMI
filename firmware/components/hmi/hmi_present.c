@@ -12,6 +12,11 @@
  *     started on it, the areas of this refresh are copied by the PPA into the other buffer, so both
  *     hold the same picture again.
  * The CPU never reads or writes the frame buffers.
+ *
+ * The copy is queued (PPA_TRANS_MODE_NON_BLOCKING) and LVGL goes on at once: a full-screen copy reads
+ * and writes 2 MB of PSRAM and took 29 ms of the LVGL task's time (probe 2026-12-13). The PPA runs its
+ * jobs in order (ppa_core.c, one engine queue), so the next frame's first strip, rotated with
+ * PPA_TRANS_MODE_BLOCKING into the same buffer, lands after the copy, and the next swap comes after that.
  */
 
 #include "sdkconfig.h"
@@ -92,7 +97,8 @@ static void remember(rect_t r)
 }
 
 static esp_err_t ppa_run(const void *in, uint32_t in_w, uint32_t in_h, uint32_t in_x, uint32_t in_y, uint32_t w,
-                         uint32_t h, uint16_t *out, uint32_t out_x, uint32_t out_y, ppa_srm_rotation_angle_t angle)
+                         uint32_t h, uint16_t *out, uint32_t out_x, uint32_t out_y, ppa_srm_rotation_angle_t angle,
+                         ppa_trans_mode_t mode)
 {
     const ppa_srm_oper_config_t op = {
         .in = {.buffer = in, .pic_w = in_w, .pic_h = in_h, .block_w = w, .block_h = h,
@@ -103,7 +109,7 @@ static esp_err_t ppa_run(const void *in, uint32_t in_w, uint32_t in_h, uint32_t 
         .rotation_angle = angle,
         .scale_x = 1.0f,
         .scale_y = 1.0f,
-        .mode = PPA_TRANS_MODE_BLOCKING,
+        .mode = mode,
     };
     return ppa_do_scale_rotate_mirror(s_p.srm, &op);
 }
@@ -113,7 +119,8 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
     const rect_t r = to_panel(area);
     const uint32_t w = (uint32_t)lv_area_get_width(area), h = (uint32_t)lv_area_get_height(area);
     esp_err_t err = ppa_run(px, w, h, 0, 0, w, h, s_p.fb[s_p.hidden], (uint32_t)r.x1, (uint32_t)r.y1,
-                            BOARD_LCD_ROTATION == 90 ? PPA_SRM_ROTATION_ANGLE_90 : PPA_SRM_ROTATION_ANGLE_270);
+                            BOARD_LCD_ROTATION == 90 ? PPA_SRM_ROTATION_ANGLE_90 : PPA_SRM_ROTATION_ANGLE_270,
+                            PPA_TRANS_MODE_BLOCKING);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "PPA rotate failed: %s", esp_err_to_name(err));
     }
@@ -138,7 +145,8 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
             const rect_t *q = &s_p.rect[i];
             const uint32_t qw = (uint32_t)(q->x2 - q->x1 + 1), qh = (uint32_t)(q->y2 - q->y1 + 1);
             err = ppa_run(s_p.fb[shown], BOARD_LCD_H_RES, BOARD_LCD_V_RES, (uint32_t)q->x1, (uint32_t)q->y1, qw, qh,
-                          s_p.fb[s_p.hidden], (uint32_t)q->x1, (uint32_t)q->y1, PPA_SRM_ROTATION_ANGLE_0);
+                          s_p.fb[s_p.hidden], (uint32_t)q->x1, (uint32_t)q->y1, PPA_SRM_ROTATION_ANGLE_0,
+                          PPA_TRANS_MODE_NON_BLOCKING);
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "PPA copy failed: %s", esp_err_to_name(err));
             }
@@ -159,7 +167,8 @@ lv_display_t *hmi_present_create(esp_lcd_panel_handle_t panel)
     s_p.hidden = 1; /* the DPI starts on buffer 0 */
     s_p.frame_done = xSemaphoreCreateBinary();
     ESP_RETURN_ON_FALSE(s_p.frame_done, NULL, TAG, "semaphore");
-    const ppa_client_config_t pc = {.oper_type = PPA_OPERATION_SRM};
+    /* Room for the queued copies of one frame plus the first rotate of the next. */
+    const ppa_client_config_t pc = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = MAX_RECTS + 1};
     ESP_RETURN_ON_FALSE(ppa_register_client(&pc, &s_p.srm) == ESP_OK, NULL, TAG, "PPA client");
     const esp_lcd_dpi_panel_event_callbacks_t cbs = {.on_frame_buf_complete = frame_done_cb};
     ESP_RETURN_ON_FALSE(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL) == ESP_OK, NULL, TAG,
