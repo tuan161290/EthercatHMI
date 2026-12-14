@@ -19,6 +19,16 @@ menu "HMI (LVGL)"
             Company logo and start-up log, shown this long before the Main page. The bus and the
             machine start behind it.
 
+    config HMI_BG_GRADIENT
+        bool "Mesh gradient background picture (32-bit colour only)"
+        depends on LV_COLOR_DEPTH = 32
+        default y
+        help
+            Instead of the solid grey, a soft mesh gradient after a picture the user sent
+            (hmi_background.c), with the cards white at 50 %. Only when LVGL renders 32-bit colour:
+            in RGB565 it would band, and the dithered gradient of 2026-10-10 flickered on the
+            Guition panel. The Luckfox Lume sets it in luckfox/config/lume_config.h.
+
     config HMI_DEMO_DATA
         bool "Show the mockup's demo values"
         default y

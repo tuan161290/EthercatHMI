@@ -46,6 +46,18 @@ menu "Board"
             (Kconfig BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS; it suggests 840 ... 1500), the panel
             driver's own macro uses 1200.
 
+    config BOARD_LCD_RGB888
+        bool "24-bit colour (RGB888 panel and frame buffers)"
+        depends on BOARD_WAVESHARE_P4_DEVKIT_101
+        default n
+        help
+            The JD9365 takes RGB888 (COLMOD 0x77, esp_lcd_jd9365.c of Waveshare's components) and the
+            DPI frame buffers hold 3 bytes per pixel. LVGL must then render XRGB8888
+            (CONFIG_LV_COLOR_FORMAT_XRGB8888): the PPA turns each strip and drops the X byte in one
+            step (components/hmi/hmi_present.c). Smooth gradients without dithering (user, 2026-12-14),
+            at the cost of 6 MB of PSRAM for the two frame buffers (4 MB in RGB565) and 1.5 times the
+            data the DPI reads from PSRAM. Without it: RGB565 as on the Guition board.
+
     choice BOARD_LCD_ROTATION
         prompt "Screen rotation (portrait panel shown landscape)"
         depends on BOARD_WAVESHARE_P4_DEVKIT_101

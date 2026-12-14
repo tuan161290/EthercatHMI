@@ -1,5 +1,6 @@
 /*
- * Background picture of builds that render 32-bit colour (HMI_BG_GRADIENT_ON, the Luckfox Lume): a
+ * Background picture of builds that render 32-bit colour (HMI_BG_GRADIENT_ON: the Luckfox Lume, and the
+ * Waveshare board with CONFIG_BOARD_LCD_RGB888): a
  * soft mesh gradient after the user's reference picture (2026-12-13): white in the top left corner,
  * a pink glow at the top, lavender in the top right, a white glow on the right, sky blue towards the
  * bottom and periwinkle in the bottom right corner.
@@ -7,7 +8,7 @@
  * The reference (6000x4000) was sampled on a 17x13 grid, each point the mean of 5x5 samples 10 px
  * apart, and is stretched to the screen (3:2 to 16:9; nothing is cut off). At start-up the grid is
  * interpolated once (Catmull-Rom, rows then columns) into a BOARD_UI_H_RES x BOARD_UI_V_RES XRGB8888
- * picture (3.7 MB at 1280x720), which the screen draws as its background image: a plain copy of the
+ * picture (3.7 MB at 1280x720, 4 MB at 1280x800, in PSRAM on the ESP), which the screen draws as its background image: a plain copy of the
  * redrawn area, cheaper than LVGL's per-pixel gradients. No dithering: 8 bits per channel do not band
  * visibly here.
  */
@@ -15,6 +16,8 @@
 #include <stdlib.h>
 #include "board_lcd_res.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "hmi_internal.h"
 
 #if HMI_BG_GRADIENT_ON
@@ -23,7 +26,7 @@
 #define GH 13
 
 /* 0xRRGGBB, rows from the top */
-static const uint32_t s_grid[GH][GW] = {
+static const uint32_t s_grid[GH * GW] = {
     0xFFFFFF, 0xFEF4FF, 0xFCE6FF, 0xFBD9FF, 0xFBCFFF, 0xF9DBFF, 0xF7E6FE, 0xF5EFFF, 0xF2F6FF, 0xEEF4FF, 0xEDF2FF, 0xECEFFE, 0xECEDFF, 0xEAEBFF, 0xEBE9FF, 0xEAE6FF, 0xE7E2FF,
     0xFDFEFF, 0xFCF4FF, 0xFBE7FF, 0xFADDFF, 0xF8D8FF, 0xF7DEFE, 0xF4E7FE, 0xF2F0FE, 0xEEF5FF, 0xECF2FE, 0xE9F1FE, 0xE9EFFF, 0xEBEEFF, 0xEAEDFF, 0xE9EAFF, 0xE7E7FF, 0xE4E4FE,
     0xFCFDFF, 0xF9F8FE, 0xF9EDFE, 0xF8E6FF, 0xF6E2FE, 0xF3E5FF, 0xF0EBFF, 0xEEF2FE, 0xEBF3FE, 0xE9F3FF, 0xE8F1FF, 0xE8EFFF, 0xE8EEFE, 0xE9EDFF, 0xE9ECFF, 0xE7E9FE, 0xE4E6FF,
@@ -65,6 +68,7 @@ const lv_image_dsc_t *hmi_background_image(void)
     if (s_img.data) {
         return &s_img;
     }
+    const int64_t t0 = esp_timer_get_time();
     const int w = BOARD_UI_H_RES, h = BOARD_UI_V_RES;
     uint32_t *px = heap_caps_malloc((size_t)w * h * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
     float *rows = heap_caps_malloc((size_t)GH * w * 3 * sizeof(float), MALLOC_CAP_SPIRAM);
@@ -81,7 +85,7 @@ const lv_image_dsc_t *hmi_background_image(void)
             for (int c = 0; c < 3; c++) {
                 float p[4];
                 for (int k = 0; k < 4; k++) {
-                    p[k] = (float)((s_grid[j][clampi(i - 1 + k, 0, GW - 1)] >> (8 * c)) & 0xFF);
+                    p[k] = (float)((s_grid[j * GW + clampi(i - 1 + k, 0, GW - 1)] >> (8 * c)) & 0xFF);
                 }
                 rows[((size_t)j * w + x) * 3 + c] = catmull_rom(p[0], p[1], p[2], p[3], t);
             }
@@ -114,6 +118,7 @@ const lv_image_dsc_t *hmi_background_image(void)
     s_img.header.stride = (uint32_t)w * sizeof(uint32_t);
     s_img.data_size = (uint32_t)((size_t)w * h * sizeof(uint32_t));
     s_img.data = (const uint8_t *)px;
+    ESP_LOGI("hmi_bg", "background %dx%d in %d ms", w, h, (int)((esp_timer_get_time() - t0) / 1000));
     return &s_img;
 }
 

@@ -117,3 +117,28 @@ Người dùng thay board Guition trên máy rotary bằng board này; hai cáp 
 - Người dùng đổi jumper "USB OTG" rồi bật lại: hub CH334F lên ở Full Speed (`HPRT conn 1 ena 1 speed full`), hai cáp PL2303 (067b:23a3) ở cổng 1 và 2 **của hub** (số cổng trong `usb info` là cổng của CH334F, không phải số in trên board). PLC trả lời ở 115200 (222 lần, 0 lỗi; D0000 = 0x0001: EMG nhả), DL-RS1A ở 38400 (870 lần đọc, 0 lỗi, +13.5860). Vị trí jumper cuối cùng do người dùng đặt; theo FAQ đó là bên DEVICE (chưa xác nhận bằng mắt).
 - Kho cài đặt của board này không có dữ liệu của máy rotary (điểm dạy P01–P05, `rot_cfg`, `rot_wrk`, `rot_mst`, bộ đếm): chúng nằm trên board Guition. Bản sao gần nhất trên PC là `D:\esp\backup\e8f60aeb3931\mstore_20261205.bin` (2026-12-05).
 - Không có RTC: alarm W001 "Clock not set" cho đến khi Wi-Fi + NTP đặt giờ hoặc `tools/set_clock.py`.
+
+## 8. Màu 24 bit và nền mesh gradient (2026-12-14)
+
+Người dùng muốn nền gradient như trên Luckfox Lume và chọn cách "B": cả màn chạy 24 bit, không dùng RGB565 có dithering.
+
+- **Bật bằng** `CONFIG_BOARD_LCD_RGB888=y` và `CONFIG_LV_COLOR_FORMAT_XRGB8888=y` trong `firmware/boards/waveshare_p4_devkit_101.defaults`. Board Guition vẫn RGB565, nền xám đặc.
+  - Màn nhận RGB888: COLMOD 0x77 (driver `esp_lcd_jd9365.c` của Waveshare, dòng 99–108), DPI `LCD_COLOR_FMT_RGB888`. Ở 80 MHz cần 80 × 24 = 1920 Mbit/s, vừa với 2 lane × 1500 Mbps.
+  - LVGL vẽ XRGB8888. PPA vừa xoay dải vẽ vừa bỏ byte X, ghi thẳng RGB888 vào khung (`hmi_present.c`), nên không tốn thêm một lượt chép.
+  - Dải vẽ 24 dòng (vẫn khoảng 123 KB RAM trong như 48 dòng RGB565).
+  - Hai khung hình 3 MB mỗi cái (trước 2 MB). PSRAM trống lúc "HMI up" khoảng 20 MB.
+  - `screenshot` gửi `rgb888`, `tools/screenshot.py` đọc được.
+- **Nền:** `CONFIG_HMI_BG_GRADIENT` (Kconfig của `hmi`, tự bật khi LVGL vẽ 32 bit). Đây là cùng ảnh mesh của Lume (`hmi_background.c`), dựng ở 1280×800 lúc khởi động mất 493 ms, chiếm 4 MB PSRAM; thẻ trắng 50 %.
+- **Màu đúng** (logo xanh dương, không bị đảo đỏ và xanh), kiểm bằng ảnh chụp.
+- **Đo khi máy ở Auto** (`bench 3`, chỉ Main và Alarms vẽ lại cả màn; CL3B-EC507 ở OP):
+
+  | | Main | Alarms | RTT tối đa | Trễ đánh thức tối đa | Overrun |
+  |---|---|---|---|---|---|
+  | RGB565, nền xám (trước) | 148 ms | 118 ms | 121 µs | 4 µs | 0 |
+  | 24 bit, nền xám | 184–194 ms | 154–164 ms | 158 µs | 3 µs | 0 |
+  | **24 bit + nền mesh (đang dùng)** | 274–277 ms | 220–230 ms | 1179 µs | 530 µs | 2 |
+
+  - Chu kỳ EtherCAT bị trễ là do **ảnh nền**, không phải do 24 bit. Mỗi lần vẽ lại cả màn, CPU đọc 4 MB ảnh từ PSRAM qua cache L2 (128 KB), đẩy mã và dữ liệu của vòng EtherCAT ra khỏi cache. Đây là suy luận, chưa đo trực tiếp.
+  - WKC vẫn đúng, không lỗi. Chỉ xảy ra khi vẽ lại cả màn (đổi trang, hộp thoại); màn đứng yên thì RTT 62–146 µs. Với PP (giới hạn là watchdog SM khoảng 100 ms và 3 lần WKC sai) thì chịu được, nhưng là bước lùi so với RGB565.
+  - Hướng sửa (chưa làm): đưa đường đi của chu kỳ EtherCAT (vòng `ecat`, SOEM gửi/nhận, driver EMAC, `s_ctx`/IOmap) vào RAM trong (lúc "HMI up" còn 388 KB trống), để tải của HMI không đụng tới; hoặc lưu ảnh nền nhỏ hơn.
+- **Ô kết quả trên Main của máy** (`hmi_page_main_mc.c`, người dùng 2026-12-14): bỏ nền xám `#F3F3F3`. Chưa có kết quả thì ô trong suốt, chỉ có viền mảnh. OK, NG hoặc Error thì nền nhạt cùng màu, viền màu và **quầng sáng** (shadow không lệch, `GLOW_W` 20 px, màu tươi hơn chữ: `#22C55E`, `#EF4444`, `#F59E0B`). Áp dụng cho ô "Last result" và các ô H1–H4. Đây là ngoại lệ duy nhất cho quy tắc "không đổ bóng" của theme. Lưới chứa các ô có `overflow_visible` và ext draw size để quầng sáng không bị cắt.

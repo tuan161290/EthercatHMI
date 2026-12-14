@@ -21,7 +21,7 @@ Mockup: https://claude.ai/artifact/GgcWLcopMKjc9ibk3oUBFo (riêng tư). Mỗi ar
 
 | Token | Giá trị |
 |---|---|
-| Nền | Mockup: gradient hồng cam / xanh mint / xanh lam nhạt trên `#F3F4F4`. **Firmware: xám đặc `#CCCCCC`**, không gradient, không dithering (người dùng chốt 2026-10-10). Mức xám là `CONFIG_HMI_BG_LEVEL` = 80 % của trắng. **Riêng Luckfox Lume (2026-12-13):** LVGL vẽ 32 bit, nền là ảnh mesh gradient theo ảnh mẫu của người dùng (trắng góc trên trái, hồng và tím nhạt phía trên, xanh da trời phía dưới; `CONFIG_HMI_BG_GRADIENT`, `hmi_background.c`), thẻ trắng 50 % (`HMI_CARD_OPA`), hộp thoại vẫn đặc |
+| Nền | Mockup: gradient hồng cam / xanh mint / xanh lam nhạt trên `#F3F4F4`. **Firmware: xám đặc `#CCCCCC`**, không gradient, không dithering (người dùng chốt 2026-10-10). Mức xám là `CONFIG_HMI_BG_LEVEL` = 80 % của trắng. **Riêng Luckfox Lume (2026-12-13):** LVGL vẽ 32 bit, nền là ảnh mesh gradient theo ảnh mẫu của người dùng (trắng góc trên trái, hồng và tím nhạt phía trên, xanh da trời phía dưới; `CONFIG_HMI_BG_GRADIENT`, `hmi_background.c`), thẻ trắng 50 % (`HMI_CARD_OPA`); board Waveshare cũng vậy từ 2026-12-14 (vẽ 24 bit, `docs/BOARD_WAVESHARE.md` 8), hộp thoại vẫn đặc |
 | Chữ chính / phụ / disabled | `#1B1B1B` / `#5D5D5D` / `#A0A0A0` |
 | Accent | `#107C41` (xanh lá như ảnh tham chiếu); tint = accent 10 % |
 | Thẻ (card) | **trắng đặc `#FFFFFF`**, viền 1 px đen 6 %, bo 8 px |
@@ -96,6 +96,7 @@ Màu trạng thái lấy theo bảng màu hệ thống của WinUI (SystemFillCo
   - Không vẽ khi đang nhấn (control phẳng xuống) và khi nền object trong suốt (segment chưa chọn).
   - Độ đậm: pill và segment 16 %, ô nhập 45 % (`hmi_field_style()`, dùng ở Settings › Servo và Time).
 - **Không dùng shadow** (tốn CPU trong LVGL). Dialog có thể dùng shadow nhỏ (width ≤ 16).
+  - Ngoại lệ (người dùng 2026-12-14): ô kết quả và ô H1–H4 trên trang Main của máy (`hmi_page_main_mc.c`) có quầng sáng xanh lá, đỏ hoặc vàng cam khi có kết quả OK, NG hoặc Error. Chưa có kết quả thì ô không tô nền, chỉ có viền mảnh.
 - **Bo góc:** 4 px cho control, 8 px cho thẻ, `LV_RADIUS_CIRCLE` cho pill và chip.
 - **Vùng chạm:** tối thiểu 40 px; 44 px trở lên cho jog, Start/Stop và chọn trục.
 - **Huỷ chạm khi trượt ra** (như Windows, người dùng yêu cầu 2026-10-11; `hmi_touch_slide_cancel()` trong `hmi_widgets.c`):

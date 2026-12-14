@@ -18,3 +18,9 @@ CONFIG_LVGL_PORT_ENABLE_PPA=y
 # The v3 bootloader with INFO logs is 0x61C0 bytes, over the 0x6000 that fit before the partition table
 # at 0x8000 (firmware/partitions.csv, shared by both boards). Warnings and errors only: it fits.
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+
+# 24-bit colour (user, 2026-12-14): the panel and its frame buffers in RGB888, LVGL in XRGB8888, the PPA
+# converts while it turns each strip (components/hmi/hmi_present.c). Gives the mesh gradient background
+# (CONFIG_HMI_BG_GRADIENT) without banding or dithering.
+CONFIG_BOARD_LCD_RGB888=y
+CONFIG_LV_COLOR_FORMAT_XRGB8888=y

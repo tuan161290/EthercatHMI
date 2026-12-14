@@ -13,6 +13,9 @@
  *     hold the same picture again.
  * The CPU never reads or writes the frame buffers.
  *
+ * With CONFIG_BOARD_LCD_RGB888 (user, 2026-12-14) LVGL renders XRGB8888 and the frame buffers are
+ * RGB888: the PPA drops the X byte while it turns the strip, so 32-bit rendering costs no extra pass.
+ *
  * The copy is queued (PPA_TRANS_MODE_NON_BLOCKING) and LVGL goes on at once: a full-screen copy reads
  * and writes 2 MB of PSRAM and took 29 ms of the LVGL task's time (probe 2026-12-13). The PPA runs its
  * jobs in order (ppa_core.c, one engine queue), so the next frame's first strip, rotated with
@@ -40,13 +43,30 @@ static const char *TAG = "hmi_present";
 #define MAX_RECTS      32  /* areas kept per refresh; more are merged into their bounding box */
 #define SWAP_WAIT_MS   50  /* a frame takes about 17 ms at 60 Hz */
 
+#if CONFIG_BOARD_LCD_RGB888
+#if LV_COLOR_DEPTH != 32
+#error "CONFIG_BOARD_LCD_RGB888 needs LVGL in XRGB8888 (CONFIG_LV_COLOR_FORMAT_XRGB8888)"
+#endif
+#define FB_BYTES 3 /* bytes per frame-buffer pixel */
+#define FB_CM    PPA_SRM_COLOR_MODE_RGB888
+#define LV_CM    PPA_SRM_COLOR_MODE_ARGB8888 /* LVGL's XRGB8888: B, G, R, X in memory, as the PPA's ARGB8888 */
+#define LV_CF    LV_COLOR_FORMAT_XRGB8888
+#else
+#define FB_BYTES 2
+#define FB_CM    PPA_SRM_COLOR_MODE_RGB565
+#define LV_CM    PPA_SRM_COLOR_MODE_RGB565
+#define LV_CF    LV_COLOR_FORMAT_RGB565
+#endif
+/* A strip is about 123 KB of internal DMA RAM either way: 48 lines in RGB565, 24 in XRGB8888. */
+#define STRIP_LINES (DRAW_BUF_LINES * 2 / (LV_COLOR_DEPTH / 8))
+
 typedef struct {
     int16_t x1, y1, x2, y2; /* panel coordinates, inclusive */
 } rect_t;
 
 static struct {
     esp_lcd_panel_handle_t panel;
-    uint16_t *fb[2];
+    uint8_t *fb[2];
     int hidden; /* index of the buffer being drawn */
     ppa_client_handle_t srm;
     SemaphoreHandle_t frame_done;
@@ -97,15 +117,15 @@ static void remember(rect_t r)
 }
 
 static esp_err_t ppa_run(const void *in, uint32_t in_w, uint32_t in_h, uint32_t in_x, uint32_t in_y, uint32_t w,
-                         uint32_t h, uint16_t *out, uint32_t out_x, uint32_t out_y, ppa_srm_rotation_angle_t angle,
+                         uint32_t h, bool from_lvgl, uint8_t *out, uint32_t out_x, uint32_t out_y, ppa_srm_rotation_angle_t angle,
                          ppa_trans_mode_t mode)
 {
     const ppa_srm_oper_config_t op = {
         .in = {.buffer = in, .pic_w = in_w, .pic_h = in_h, .block_w = w, .block_h = h,
-               .block_offset_x = in_x, .block_offset_y = in_y, .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
-        .out = {.buffer = out, .buffer_size = (uint32_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES * 2,
+               .block_offset_x = in_x, .block_offset_y = in_y, .srm_cm = from_lvgl ? LV_CM : FB_CM},
+        .out = {.buffer = out, .buffer_size = (uint32_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES * FB_BYTES,
                 .pic_w = BOARD_LCD_H_RES, .pic_h = BOARD_LCD_V_RES, .block_offset_x = out_x,
-                .block_offset_y = out_y, .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
+                .block_offset_y = out_y, .srm_cm = FB_CM},
         .rotation_angle = angle,
         .scale_x = 1.0f,
         .scale_y = 1.0f,
@@ -118,7 +138,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
 {
     const rect_t r = to_panel(area);
     const uint32_t w = (uint32_t)lv_area_get_width(area), h = (uint32_t)lv_area_get_height(area);
-    esp_err_t err = ppa_run(px, w, h, 0, 0, w, h, s_p.fb[s_p.hidden], (uint32_t)r.x1, (uint32_t)r.y1,
+    esp_err_t err = ppa_run(px, w, h, 0, 0, w, h, true, s_p.fb[s_p.hidden], (uint32_t)r.x1, (uint32_t)r.y1,
                             BOARD_LCD_ROTATION == 90 ? PPA_SRM_ROTATION_ANGLE_90 : PPA_SRM_ROTATION_ANGLE_270,
                             PPA_TRANS_MODE_BLOCKING);
     if (err != ESP_OK) {
@@ -144,7 +164,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
         for (int i = 0; i < s_p.n_rect; i++) {
             const rect_t *q = &s_p.rect[i];
             const uint32_t qw = (uint32_t)(q->x2 - q->x1 + 1), qh = (uint32_t)(q->y2 - q->y1 + 1);
-            err = ppa_run(s_p.fb[shown], BOARD_LCD_H_RES, BOARD_LCD_V_RES, (uint32_t)q->x1, (uint32_t)q->y1, qw, qh,
+            err = ppa_run(s_p.fb[shown], BOARD_LCD_H_RES, BOARD_LCD_V_RES, (uint32_t)q->x1, (uint32_t)q->y1, qw, qh, false,
                           s_p.fb[s_p.hidden], (uint32_t)q->x1, (uint32_t)q->y1, PPA_SRM_ROTATION_ANGLE_0,
                           PPA_TRANS_MODE_NON_BLOCKING);
             if (err != ESP_OK) {
@@ -174,17 +194,17 @@ lv_display_t *hmi_present_create(esp_lcd_panel_handle_t panel)
     ESP_RETURN_ON_FALSE(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL) == ESP_OK, NULL, TAG,
                         "DPI callbacks");
 
-    const size_t size = (size_t)BOARD_UI_H_RES * DRAW_BUF_LINES * 2;
+    const size_t size = (size_t)BOARD_UI_H_RES * STRIP_LINES * (LV_COLOR_DEPTH / 8);
     void *buf = heap_caps_aligned_alloc(CONFIG_LV_DRAW_BUF_ALIGN, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     ESP_RETURN_ON_FALSE(buf, NULL, TAG, "draw buffer (%u B internal)", (unsigned)size);
 
     lv_display_t *d = lv_display_create(BOARD_LCD_H_RES, BOARD_LCD_V_RES);
     ESP_RETURN_ON_FALSE(d, NULL, TAG, "LVGL display");
-    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(d, LV_CF);
     lv_display_set_buffers(d, buf, NULL, size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d, flush_cb);
     lv_display_set_rotation(d, BOARD_LCD_ROTATION == 90 ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270);
-    ESP_LOGI(TAG, "two frame buffers, PPA rotation %d", BOARD_LCD_ROTATION);
+    ESP_LOGI(TAG, "two frame buffers (%d bpp), PPA rotation %d", FB_BYTES * 8, BOARD_LCD_ROTATION);
     return d;
 }
 

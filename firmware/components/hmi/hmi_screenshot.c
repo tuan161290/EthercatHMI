@@ -25,20 +25,36 @@
 
 #define LINE_BYTES 48 /* 64 base64 characters */
 
-#if LV_COLOR_DEPTH == 32
-typedef uint32_t px_t;
+/* The frame buffer's pixel format (not LVGL's: on the Waveshare board in 24-bit colour LVGL renders
+ * XRGB8888 and the PPA writes RGB888 frame buffers, hmi_present.c). */
+#if CONFIG_BOARD_LCD_RGB888
+#define PX_BYTES  3
+#define PX_FORMAT "rgb888"
+#elif LV_COLOR_DEPTH == 32
+#define PX_BYTES  4
 #define PX_FORMAT "xrgb8888"
 #else
-typedef uint16_t px_t;
+#define PX_BYTES  2
 #define PX_FORMAT "rgb565"
 #endif
 
-static size_t put_px(uint8_t *out, px_t v)
+/* Pixel i, little endian as in the frame buffer. */
+static inline uint32_t get_px(const uint8_t *fb, size_t i)
 {
-    for (size_t k = 0; k < sizeof(px_t); k++) {
-        out[k] = (uint8_t)(v >> (8 * k)); /* little endian, as in the frame buffer */
+    const uint8_t *p = fb + i * PX_BYTES;
+    uint32_t v = 0;
+    for (size_t k = 0; k < PX_BYTES; k++) {
+        v |= (uint32_t)p[k] << (8 * k);
     }
-    return sizeof(px_t);
+    return v;
+}
+
+static size_t put_px(uint8_t *out, uint32_t v)
+{
+    for (size_t k = 0; k < PX_BYTES; k++) {
+        out[k] = (uint8_t)(v >> (8 * k));
+    }
+    return PX_BYTES;
 }
 
 static esp_lcd_panel_handle_t s_panel;
@@ -48,28 +64,29 @@ void hmi_screenshot_init(esp_lcd_panel_handle_t panel)
     s_panel = panel;
 }
 
-static size_t pack(const px_t *px, size_t n, uint8_t *out)
+static size_t pack(const uint8_t *px, size_t n, uint8_t *out)
 {
     size_t i = 0, o = 0;
     while (i < n) {
+        const uint32_t v = get_px(px, i);
         size_t run = 1;
-        while (i + run < n && run < 129 && px[i + run] == px[i]) {
+        while (i + run < n && run < 129 && get_px(px, i + run) == v) {
             run++;
         }
         if (run >= 2) {
             out[o++] = (uint8_t)(run + 126);
-            o += put_px(out + o, px[i]);
+            o += put_px(out + o, v);
             i += run;
             continue;
         }
         /* literals up to the next pair of equal pixels */
         size_t lit = 1;
-        while (i + lit < n && lit < 128 && !(i + lit + 1 < n && px[i + lit] == px[i + lit + 1])) {
+        while (i + lit < n && lit < 128 && !(i + lit + 1 < n && get_px(px, i + lit) == get_px(px, i + lit + 1))) {
             lit++;
         }
         out[o++] = (uint8_t)(lit - 1);
         for (size_t k = 0; k < lit; k++) {
-            o += put_px(out + o, px[i + k]);
+            o += put_px(out + o, get_px(px, i + k));
         }
         i += lit;
     }
@@ -121,7 +138,7 @@ void hmi_screenshot_print(void)
         return;
     }
     const size_t n = (size_t)BOARD_LCD_H_RES * BOARD_LCD_V_RES;
-    uint8_t *buf = heap_caps_malloc(n * sizeof(px_t) + n / 128 + 16, MALLOC_CAP_SPIRAM); /* worst case: all literals */
+    uint8_t *buf = heap_caps_malloc(n * PX_BYTES + n / 128 + 16, MALLOC_CAP_SPIRAM); /* worst case: all literals */
     if (buf == NULL) {
         printf("Out of PSRAM for the screenshot.\n");
         return;
@@ -129,7 +146,7 @@ void hmi_screenshot_print(void)
 
     /* The LVGL lock keeps the frame still; DMA2D wrote it, so drop stale cache lines first. */
     lvgl_port_lock(0);
-    const esp_err_t sync = esp_cache_msync(fb, n * sizeof(px_t), ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+    const esp_err_t sync = esp_cache_msync(fb, n * PX_BYTES, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
     const size_t len = pack(fb, n, buf);
     lvgl_port_unlock();
     if (sync != ESP_OK) {

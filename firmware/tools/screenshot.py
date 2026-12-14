@@ -48,7 +48,8 @@ class SavedOutput:
 
 
 def unpack(data, n_pixels, ps=2):
-    """PackBits on little-endian pixels of `ps` bytes (2: rgb565, 4: xrgb8888), see hmi_screenshot.c."""
+    """PackBits on little-endian pixels of `ps` bytes (2: rgb565, 3: rgb888, 4: xrgb8888), see
+    hmi_screenshot.c."""
     out = bytearray()
     i = 0
     while i < len(data):
@@ -63,6 +64,15 @@ def unpack(data, n_pixels, ps=2):
             i += ps
     if len(out) != n_pixels * ps:
         raise ValueError("decoded %d bytes, expected %d" % (len(out), n_pixels * ps))
+    return out
+
+
+def rgb888_to_xrgb8888(raw):
+    """B, G, R per pixel (the Waveshare board's 24-bit frame buffer) to B, G, R, X."""
+    out = bytearray(len(raw) // 3 * 4)
+    out[0::4] = raw[0::3]
+    out[1::4] = raw[1::3]
+    out[2::4] = raw[2::3]
     return out
 
 
@@ -192,8 +202,10 @@ def main():
     if isinstance(r, str):
         return 1
     w, h, rot, data, fmt = r
-    ps = 4 if fmt == "xrgb8888" else 2
+    ps = {"xrgb8888": 4, "rgb888": 3}.get(fmt, 2)
     raw = unpack(data, w * h, ps)
+    if ps == 3:
+        raw, ps = rgb888_to_xrgb8888(raw), 4
     if rot in (90, 270):
         raw, w, h = unrotate(raw, w, h, rot)
     write_png(out, w, h, xrgb8888_to_rgb(raw) if ps == 4 else rgb565_to_rgb(raw))
