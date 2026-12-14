@@ -128,7 +128,9 @@ Người dùng muốn nền gradient như trên Luckfox Lume và chọn cách "B
   - Dải vẽ 24 dòng (vẫn khoảng 123 KB RAM trong như 48 dòng RGB565).
   - Hai khung hình 3 MB mỗi cái (trước 2 MB). PSRAM trống lúc "HMI up" khoảng 20 MB.
   - `screenshot` gửi `rgb888`, `tools/screenshot.py` đọc được.
-- **Nền:** `CONFIG_HMI_BG_GRADIENT` (Kconfig của `hmi`, tự bật khi LVGL vẽ 32 bit). Đây là cùng ảnh mesh của Lume (`hmi_background.c`), dựng ở 1280×800 lúc khởi động mất 493 ms, chiếm 4 MB PSRAM; thẻ trắng 50 %.
+- **Nền:** `CONFIG_HMI_BG_GRADIENT` (Kconfig của `hmi`, tự bật khi LVGL vẽ 32 bit). Cùng mesh gradient của Lume (`hmi_background.c`); thẻ trắng 50 %.
+  - Từ 2026-12-14 không còn ảnh nền: lúc khởi động lưới 17×13 được nội suy (Catmull-Rom) thành lưới mịn, 16 px một điểm (81×51 điểm, 25 KB RAM trong, 15 ms). Mỗi dải vẽ, bottom layer của LVGL tô phần nền cần vẽ từ lưới đó (song tuyến, cộng dồn từng điểm ảnh) trước khi vẽ gì khác. Màn hình và bottom layer trong suốt. Hai điểm ảnh kề nhau trên ảnh chụp lệch nhau nhiều nhất 1 mức, không thấy vệt ở mép lưới.
+  - Trước đó là ảnh XRGB8888 1280×800 (4 MB PSRAM, dựng 493 ms lúc khởi động) vẽ làm `bg_image` của màn hình.
 - **Màu đúng** (logo xanh dương, không bị đảo đỏ và xanh), kiểm bằng ảnh chụp.
 - **Đo khi máy ở Auto** (`bench 3`, chỉ Main và Alarms vẽ lại cả màn; CL3B-EC507 ở OP):
 
@@ -136,9 +138,22 @@ Người dùng muốn nền gradient như trên Luckfox Lume và chọn cách "B
   |---|---|---|---|---|---|
   | RGB565, nền xám (trước) | 148 ms | 118 ms | 121 µs | 4 µs | 0 |
   | 24 bit, nền xám | 184–194 ms | 154–164 ms | 158 µs | 3 µs | 0 |
-  | **24 bit + nền mesh (đang dùng)** | 274–277 ms | 220–230 ms | 1179 µs | 530 µs | 2 |
+  | 24 bit + ảnh nền mesh 4 MB (8664b52) | 274–277 ms | 220–230 ms | 1179 µs | 530 µs | 2 |
+  | 24 bit + nền tô từ lưới mịn | 240 ms | 192–195 ms | 140 µs | 6 µs | 0 |
+  | **+ 2 buffer vẽ, xoay và đổi khung không chờ (đang dùng)** | 200–201 ms | 157–158 ms | 139–332 µs | 3–13 µs | 0 |
 
-  - Chu kỳ EtherCAT bị trễ là do **ảnh nền**, không phải do 24 bit. Mỗi lần vẽ lại cả màn, CPU đọc 4 MB ảnh từ PSRAM qua cache L2 (128 KB), đẩy mã và dữ liệu của vòng EtherCAT ra khỏi cache. Đây là suy luận, chưa đo trực tiếp.
-  - WKC vẫn đúng, không lỗi. Chỉ xảy ra khi vẽ lại cả màn (đổi trang, hộp thoại); màn đứng yên thì RTT 62–146 µs. Với PP (giới hạn là watchdog SM khoảng 100 ms và 3 lần WKC sai) thì chịu được, nhưng là bước lùi so với RGB565.
-  - Hướng sửa (chưa làm): đưa đường đi của chu kỳ EtherCAT (vòng `ecat`, SOEM gửi/nhận, driver EMAC, `s_ctx`/IOmap) vào RAM trong (lúc "HMI up" còn 388 KB trống), để tải của HMI không đụng tới; hoặc lưu ảnh nền nhỏ hơn.
+  - Với ảnh nền 4 MB, chu kỳ EtherCAT bị trễ là do **ảnh nền**, không phải do 24 bit. Mỗi lần vẽ lại cả màn, CPU đọc 4 MB ảnh từ PSRAM qua cache L2 (128 KB), đẩy mã và dữ liệu của vòng EtherCAT ra khỏi cache. Đây là suy luận, chưa đo trực tiếp, nhưng khi bỏ ảnh (GDMA chép thay CPU, rồi tô từ lưới mịn) thì overrun hết.
+  - **Tăng tốc vẽ (2026-12-14, người dùng: "tăng tốc độ vẽ hình").** Đo bằng probe tạm trong `hmi_present.c` một lần vẽ lại cả Main:
+    - trước khi sửa: CPU 151–169 ms, trong đó chép ảnh nền 51–53 ms (kể cả bằng GDMA: PSRAM còn bận cấp khung cho DPI); PPA xoay 22 ms và chờ cuối khung 1–14 ms, LVGL đứng chờ cả hai;
+    - sau khi sửa: 50 ms trước dải đầu (layout), 150 ms vẽ 32 dải (khoảng 4,7 ms một dải), LVGL không còn phải chờ PPA (flush wait 0 ms). Alarms: 30 + 127 ms.
+  - Đã làm:
+    - nền tô từ lưới mịn trong RAM trong (ở trên): tiết kiệm khoảng 23 ms, 4 MB PSRAM và 0,48 s lúc khởi động;
+    - hai buffer vẽ (thêm 123 KB RAM trong): PPA xoay dải trước trong khi LVGL vẽ dải sau, ngắt "xong" của PPA gọi `lv_display_flush_ready()`;
+    - đổi khung không chờ: dải cuối chọn khung mới rồi trả về ngay; lần vẽ sau mới chờ cuối khung (thường đã qua từ lâu) và chép các vùng sang khung kia trước dải đầu tiên.
+  - Đã thử, không giữ:
+    - L2 cache 256 KB + `CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM`: Main 238 ms, nhưng RAM trong lúc "HMI up" chỉ còn 140 KB và khi chạy còn 16 KB. **USB host không cấp được bộ nhớ** (`HCD Pipe alloc error: ESP_ERR_NO_MEM`, `HUB: Failed to add new downstream device`): mất PLC và đầu đo (G01, P01). Với GCC 15 tuỳ chọn IRAM của LVGL còn báo lỗi `-Werror=attributes` (section `.iram1.N` xung đột), phải thêm `-Wno-attributes` cho thư viện lvgl;
+    - PPA rồi GDMA (`esp_async_memcpy`) chép ảnh nền 4 MB: bớt việc cho CPU, không nhanh hơn (khoảng 52 ms một màn);
+    - SIMD của esp_lvgl_port: chỉ có cho ESP32/ESP32-S3 với LVGL 9.1, không dùng được trên P4. Hàm trộn 50 % của LVGL 9.6 đã nhanh (hai kênh một phép nhân, nhớ điểm ảnh trước).
+  - RAM trong: "HMI up" 241 KB (trước 388 KB với một buffer vẽ). Khi chạy (USB, Wi-Fi tắt) `mem` còn 108 KB, khối lớn nhất 61 KB; PLC và DL-RS1A nhận đủ. Wi-Fi bật tốn thêm khoảng 10 KB (đo trước đây).
+  - Muốn nhanh nữa: dải lớn hơn (ít lượt duyệt cây đối tượng hơn) cần thêm RAM trong, mà USB đang cần; hoặc quay về RGB565 (148 ms, không có gradient).
 - **Ô kết quả trên Main của máy** (`hmi_page_main_mc.c`, người dùng 2026-12-14): bỏ nền xám `#F3F3F3`. Chưa có kết quả thì ô trong suốt, chỉ có viền mảnh. OK, NG hoặc Error thì nền nhạt cùng màu, viền màu và **quầng sáng** (shadow không lệch, `GLOW_W` 20 px, màu tươi hơn chữ: `#22C55E`, `#EF4444`, `#F59E0B`). Áp dụng cho ô "Last result" và các ô H1–H4. Đây là ngoại lệ duy nhất cho quy tắc "không đổ bóng" của theme. Lưới chứa các ô có `overflow_visible` và ext draw size để quầng sáng không bị cắt.

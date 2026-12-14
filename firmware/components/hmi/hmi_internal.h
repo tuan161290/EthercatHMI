@@ -447,8 +447,9 @@ esp_err_t hmi_display_light(void);
 /** Frame buffer of `panel` for the console command 'screenshot' (hmi_screenshot.c). */
 void hmi_screenshot_init(esp_lcd_panel_handle_t panel);
 #if HMI_BG_GRADIENT_ON
-/* Screen background picture, computed on the first call (hmi_background.c); NULL without memory. */
-const lv_image_dsc_t *hmi_background_image(void);
+/* Mesh gradient under the screen `scr` (hmi_background.c): its fill and the bottom layer's become
+ * transparent and the bottom layer draws the gradient. false (no memory): nothing changed. */
+bool hmi_background_attach(lv_obj_t *scr);
 #endif
 
 /** Rotated panel (BOARD_LCD_ROTATION != 0): LVGL display with two frame buffers and PPA rotation,

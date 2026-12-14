@@ -1,5 +1,5 @@
 /*
- * Background picture of builds that render 32-bit colour (HMI_BG_GRADIENT_ON: the Luckfox Lume, and the
+ * Background of builds that render 32-bit colour (HMI_BG_GRADIENT_ON: the Luckfox Lume, and the
  * Waveshare board with CONFIG_BOARD_LCD_RGB888): a
  * soft mesh gradient after the user's reference picture (2026-12-13): white in the top left corner,
  * a pink glow at the top, lavender in the top right, a white glow on the right, sky blue towards the
@@ -7,10 +7,15 @@
  *
  * The reference (6000x4000) was sampled on a 17x13 grid, each point the mean of 5x5 samples 10 px
  * apart, and is stretched to the screen (3:2 to 16:9; nothing is cut off). At start-up the grid is
- * interpolated once (Catmull-Rom, rows then columns) into a BOARD_UI_H_RES x BOARD_UI_V_RES XRGB8888
- * picture (3.7 MB at 1280x720, 4 MB at 1280x800, in PSRAM on the ESP), which the screen draws as its background image: a plain copy of the
- * redrawn area, cheaper than LVGL's per-pixel gradients. No dithering: 8 bits per channel do not band
- * visibly here.
+ * interpolated (Catmull-Rom) into a finer grid, one point every 16 px (81x51 at 1280x800, 25 KB in
+ * internal RAM), and the redrawn part of every strip is filled from that grid, bilinear, before
+ * anything is drawn on it (bottom layer, LV_EVENT_DRAW_MAIN_BEGIN). No dithering: 8 bits per channel
+ * do not band visibly here.
+ *
+ * Until 2026-12-14 the whole screen was a 4 MB XRGB8888 picture in PSRAM drawn as the screen's
+ * bg_image. On the Waveshare board that cost about 85 ms of a full redraw (52 ms even with the GDMA
+ * copying it, since the DPI scans the frame buffers out of the same PSRAM), 0.5 s at start-up, and
+ * the EtherCAT cycle overran while the CPU read it (it pushed the cycle's code out of the L2 cache).
  */
 
 #include <stdlib.h>
@@ -42,7 +47,11 @@ static const uint32_t s_grid[GH * GW] = {
     0xCFE8FF, 0xC8E4FF, 0xC2E1FE, 0xBCDFFF, 0xB5DCFE, 0xAED8FF, 0xA8D6FE, 0xA2D1FE, 0x9FD1FF, 0x9FD1FE, 0x9DD2FE, 0x9DD2FE, 0x9BCFFF, 0x98CCFE, 0x91C7FE, 0x8BB3FE, 0x849CFE,
 };
 
-static lv_image_dsc_t s_img;
+#define STEP_SH 4
+#define STEP    (1 << STEP_SH) /* pixels between two points of the fine grid */
+
+static int s_fw;          /* fine grid: points per row */
+static uint16_t *s_fine;  /* rows of s_fw points, B, G, R each as 8.8 fixed point, at most 255.0 */
 
 static float catmull_rom(float p0, float p1, float p2, float p3, float t)
 {
@@ -63,63 +72,121 @@ static int cell(int p, int n, int g, float *t)
     return i;
 }
 
-const lv_image_dsc_t *hmi_background_image(void)
+/* Colour channel c (0 B, 1 G, 2 R) of the reference grid at screen pixel (x, y). */
+static float sample(int x, int y, int c)
 {
-    if (s_img.data) {
-        return &s_img;
+    float tx, ty;
+    const int i = cell(x, BOARD_UI_H_RES, GW, &tx), j = cell(y, BOARD_UI_V_RES, GH, &ty);
+    float col[4];
+    for (int k = 0; k < 4; k++) {
+        const uint32_t *row = s_grid + clampi(j - 1 + k, 0, GH - 1) * GW;
+        float p[4];
+        for (int m = 0; m < 4; m++) {
+            p[m] = (float)((row[clampi(i - 1 + m, 0, GW - 1)] >> (8 * c)) & 0xFF);
+        }
+        col[k] = catmull_rom(p[0], p[1], p[2], p[3], tx);
     }
-    const int64_t t0 = esp_timer_get_time();
-    const int w = BOARD_UI_H_RES, h = BOARD_UI_V_RES;
-    uint32_t *px = heap_caps_malloc((size_t)w * h * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-    float *rows = heap_caps_malloc((size_t)GH * w * 3 * sizeof(float), MALLOC_CAP_SPIRAM);
-    if (px == NULL || rows == NULL) {
-        heap_caps_free(px);
-        heap_caps_free(rows);
-        return NULL;
+    return catmull_rom(col[0], col[1], col[2], col[3], ty);
+}
+
+/* One channel of fine-grid point i on line y (8.8): rows r0 and r1 mixed by ty / STEP. */
+static inline int32_t point(const uint16_t *r0, const uint16_t *r1, int i, int ty, int c)
+{
+    return ((int32_t)r0[i * 3 + c] * (STEP - ty) + (int32_t)r1[i * 3 + c] * ty) >> STEP_SH;
+}
+
+/* Pixels x1..x2 of screen line y into out (XRGB8888). Within 16 px the channels are stepped
+ * linearly; R and B share one 32-bit accumulator (R in bits 16-31, B in 0-15, 8.8 each): the
+ * values stay between 0.5 and 255.5 (0.5 added for rounding, each step rounded down), so the B
+ * field never borrows from or carries into R. */
+static void fill_line(uint32_t *out, int y, int x1, int x2)
+{
+    const int j = y >> STEP_SH, ty = y & (STEP - 1);
+    const uint16_t *r0 = s_fine + (size_t)j * s_fw * 3, *r1 = r0 + (size_t)s_fw * 3;
+    int32_t b0 = point(r0, r1, x1 >> STEP_SH, ty, 0), g0 = point(r0, r1, x1 >> STEP_SH, ty, 1),
+            q0 = point(r0, r1, x1 >> STEP_SH, ty, 2);
+    for (int x = x1; x <= x2;) {
+        const int i = x >> STEP_SH, k = x & (STEP - 1);
+        const int n = LV_MIN(STEP - k, x2 - x + 1);
+        const int32_t b1 = point(r0, r1, i + 1, ty, 0), g1 = point(r0, r1, i + 1, ty, 1), q1 = point(r0, r1, i + 1, ty, 2);
+        const int32_t db = (b1 - b0) >> STEP_SH, dg = (g1 - g0) >> STEP_SH, dq = (q1 - q0) >> STEP_SH;
+        uint32_t rb = ((uint32_t)(q0 + dq * k + 0x80) << 16) + (uint32_t)(b0 + db * k + 0x80);
+        uint32_t g = (uint32_t)(g0 + dg * k + 0x80);
+        const uint32_t drb = ((uint32_t)dq << 16) + (uint32_t)db;
+        for (int m = 0; m < n; m++) {
+            *out++ = 0xFF000000u | ((rb >> 8) & 0x00FF00FFu) | (g & 0xFF00u);
+            rb += drb;
+            g += (uint32_t)dg;
+        }
+        x += n;
+        b0 = b1;
+        g0 = g1;
+        q0 = q1;
     }
-    /* Each grid row across the screen width. */
-    for (int j = 0; j < GH; j++) {
-        for (int x = 0; x < w; x++) {
-            float t;
-            const int i = cell(x, w, GW, &t);
-            for (int c = 0; c < 3; c++) {
-                float p[4];
-                for (int k = 0; k < 4; k++) {
-                    p[k] = (float)((s_grid[j * GW + clampi(i - 1 + k, 0, GW - 1)] >> (8 * c)) & 0xFF);
+}
+
+/* The bottom layer starts to draw in a layer (LVGL task): fill its part of the gradient into the
+ * layer's buffer. Nothing else writes that buffer now: the bottom layer is the first object drawn
+ * in the area (lv_refr.c refr_area_part), and LVGL runs no draw threads here (LV_USE_OS 0). */
+static void bg_draw_cb(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_draw_buf_t *buf = layer ? layer->draw_buf : NULL;
+    if (buf == NULL) {
+        return;
+    }
+    const lv_area_t *c = &layer->_clip_area, *b = &layer->buf_area; /* lv_area_intersect is private in 9.6 */
+    const lv_area_t a = {LV_MAX(c->x1, b->x1), LV_MAX(c->y1, b->y1), LV_MIN(LV_MIN(c->x2, b->x2), BOARD_UI_H_RES - 1),
+                         LV_MIN(LV_MIN(c->y2, b->y2), BOARD_UI_V_RES - 1)};
+    if (a.x1 < 0 || a.y1 < 0 || a.x1 > a.x2 || a.y1 > a.y2) {
+        return;
+    }
+    if (buf->header.cf != LV_COLOR_FORMAT_XRGB8888 && buf->header.cf != LV_COLOR_FORMAT_ARGB8888) {
+        /* Another kind of layer (none expected): the grid's mean colour. */
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_color = lv_color_hex(0xE4EEFF);
+        lv_draw_rect(layer, &d, &a);
+        return;
+    }
+    for (int32_t y = a.y1; y <= a.y2; y++) {
+        uint32_t *row = (uint32_t *)(buf->data + (size_t)(y - b->y1) * buf->header.stride) + (a.x1 - b->x1);
+        fill_line(row, (int)y, (int)a.x1, (int)a.x2);
+    }
+}
+
+bool hmi_background_attach(lv_obj_t *scr)
+{
+    if (s_fine == NULL) {
+        const int64_t t0 = esp_timer_get_time();
+        const int w = BOARD_UI_H_RES, h = BOARD_UI_V_RES;
+        const int fw = (w + STEP - 1) / STEP + 1, fh = (h + STEP - 1) / STEP + 1;
+        const size_t size = (size_t)fw * fh * 3 * sizeof(uint16_t);
+        uint16_t *f = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (f == NULL) {
+            f = heap_caps_malloc(size, MALLOC_CAP_8BIT);
+        }
+        if (f == NULL) {
+            return false;
+        }
+        for (int j = 0; j < fh; j++) {
+            for (int i = 0; i < fw; i++) {
+                for (int c = 0; c < 3; c++) {
+                    const float v = sample(LV_MIN(i * STEP, w - 1), LV_MIN(j * STEP, h - 1), c);
+                    f[((size_t)j * fw + i) * 3 + c] = (uint16_t)clampi((int)(v * 256.0f + 0.5f), 0, 255 * 256);
                 }
-                rows[((size_t)j * w + x) * 3 + c] = catmull_rom(p[0], p[1], p[2], p[3], t);
             }
         }
+        s_fw = fw;
+        s_fine = f;
+        ESP_LOGI("hmi_bg", "background grid %dx%d (%u B) in %d ms", fw, fh, (unsigned)size,
+                 (int)((esp_timer_get_time() - t0) / 1000));
     }
-    /* Then down the screen height. */
-    for (int y = 0; y < h; y++) {
-        float t;
-        const int j = cell(y, h, GH, &t);
-        const float *r[4];
-        for (int k = 0; k < 4; k++) {
-            r[k] = rows + (size_t)clampi(j - 1 + k, 0, GH - 1) * w * 3;
-        }
-        uint32_t *out = px + (size_t)y * w;
-        for (int x = 0; x < w; x++) {
-            uint32_t v = 0xFF000000u;
-            for (int c = 0; c < 3; c++) {
-                const size_t o = (size_t)x * 3 + c;
-                const float f = catmull_rom(r[0][o], r[1][o], r[2][o], r[3][o], t);
-                v |= (uint32_t)clampi((int)(f + 0.5f), 0, 255) << (8 * c);
-            }
-            out[x] = v;
-        }
-    }
-    heap_caps_free(rows);
-    s_img.header.magic = LV_IMAGE_HEADER_MAGIC;
-    s_img.header.cf = LV_COLOR_FORMAT_XRGB8888;
-    s_img.header.w = (uint32_t)w;
-    s_img.header.h = (uint32_t)h;
-    s_img.header.stride = (uint32_t)w * sizeof(uint32_t);
-    s_img.data_size = (uint32_t)((size_t)w * h * sizeof(uint32_t));
-    s_img.data = (const uint8_t *)px;
-    ESP_LOGI("hmi_bg", "background %dx%d in %d ms", w, h, (int)((esp_timer_get_time() - t0) / 1000));
-    return &s_img;
+    lv_obj_t *bottom = lv_display_get_layer_bottom(lv_obj_get_display(scr));
+    lv_obj_set_style_bg_opa(scr, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(bottom, LV_OPA_TRANSP, 0); /* else its fill covers the gradient */
+    lv_obj_add_event_cb(bottom, bg_draw_cb, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
+    return true;
 }
 
 #endif /* HMI_BG_GRADIENT_ON */

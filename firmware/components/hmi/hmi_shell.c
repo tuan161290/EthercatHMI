@@ -682,17 +682,14 @@ bool hmi_open_page(const char *name)
 void hmi_shell_create(void)
 {
     /* Bottom layer under title bar, rail and page: one solid grey (user, 2026-10-10: no gradient,
-     * no dithering), or the mesh gradient picture of hmi_background.c. Cards are white on it, controls sit on the cards. */
+     * no dithering), or the mesh gradient of hmi_background.c. Cards are white on it, controls sit on the cards. */
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_style_all(scr);
     lv_obj_set_scrollable(scr, false);
     lv_obj_set_style_bg_color(scr, HMI_C(HMI_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 #if HMI_BG_GRADIENT_ON
-    const lv_image_dsc_t *bg = hmi_background_image(); /* the solid grey stays without it */
-    if (bg != NULL) {
-        lv_obj_set_style_bg_image_src(scr, bg, 0);
-    }
+    (void)hmi_background_attach(scr); /* the solid grey stays without it */
 #endif
 
     title_bar_create(scr);
