@@ -85,6 +85,9 @@ CONFIG_ESP_HOSTED_MEM_MONITOR=n
 CONFIG_LV_COLOR_FORMAT_RGB565=y
 # Round colour mixes half up, as LVGL 9.5 did for 16-bit colour (9.6 defaults to 0, rounding down)
 CONFIG_LV_COLOR_MIX_ROUND_OFS=128
+# Lines break only at spaces and , ; : _ ) ] } (LVGL default also "." and "-"): a number such as
+# "0.05" or "-15.41" is never split across two lines (user, 2026-12-15)
+CONFIG_LV_TXT_BREAK_CHARS=" ,;:_)]}"
 # Heap in PSRAM first (components/hmi/hmi_lv_mem.c); internal RAM stays for EtherCAT
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y

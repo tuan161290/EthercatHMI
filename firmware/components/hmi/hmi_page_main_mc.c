@@ -44,6 +44,7 @@ typedef struct {
     int8_t shown_state, shown_result, shown_act[ACT_COUNT]; /* -1 = nothing shown yet */
     uint8_t shown_tone[HMI_MC_VALUES]; /* hmi_mc_tone_t; 0 = normal, as the tiles are built */
     bool note_is_alarm; /* the note line shows the latest alarm: a tap opens Alarms */
+    bool stacked;       /* the first values beside the machine's picture: their caption on two lines */
 } ui_t;
 
 static ui_t s_ui;
@@ -337,7 +338,18 @@ static void refresh(void)
         hmi_set_text(s_ui.val_value[i], st.values[i].value[0] ? st.values[i].value : NONE);
         hmi_set_text(s_ui.val_unit[i], st.values[i].unit);
         lv_obj_set_hidden(s_ui.val_unit[i], !st.values[i].unit[0]);
-        hmi_set_text(s_ui.val_caption[i], st.values[i].caption[0] ? st.values[i].caption : " ");
+        if (s_ui.stacked && i < HMI_MC_VALUES_1) { /* "P03 · max +0.06" as "P03" over "max +0.06" */
+            char cap[sizeof(st.values[i].caption)];
+            snprintf(cap, sizeof(cap), "%s", st.values[i].caption);
+            char *dot = strstr(cap, " \xC2\xB7 ");
+            if (dot != NULL) {
+                *dot = '\n';
+                memmove(dot + 1, dot + 4, strlen(dot + 4) + 1);
+            }
+            hmi_set_text(s_ui.val_caption[i], cap[0] ? cap : " ");
+        } else {
+            hmi_set_text(s_ui.val_caption[i], st.values[i].caption[0] ? st.values[i].caption : " ");
+        }
         const uint8_t tone = st.values[i].tone;
         if (tone != s_ui.shown_tone[i]) {
             s_ui.shown_tone[i] = tone;
@@ -492,10 +504,9 @@ static void tile_lines_stacked(lv_obj_t *tile, int i, bool right)
     s_ui.val_value[i] = hmi_label(vr, "", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_TEXT);
     s_ui.val_unit[i] = hmi_label(vr, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
     lv_obj_set_style_pad_bottom(s_ui.val_unit[i], 4, 0);
-    s_ui.val_caption[i] = hmi_label(tile, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
-    lv_obj_set_width(s_ui.val_caption[i], LV_PCT(100)); /* "P03 · max +0.06" may take two lines */
+    s_ui.val_caption[i] = hmi_label(tile, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2); /* two lines: refresh() */
     lv_obj_set_style_text_align(s_ui.val_caption[i], right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
-    lv_label_set_long_mode(s_ui.val_caption[i], LV_LABEL_LONG_MODE_WRAP);
+    s_ui.stacked = true;
 }
 
 /*
@@ -503,13 +514,14 @@ static void tile_lines_stacked(lv_obj_t *tile, int i, bool right)
  * 2026-12-04; one card for all of them was tried and not wanted):
  *   Last result | Heights: values 1-4, 2 x 2 | Spread: values 5, 6
  *   Total       | OK          | NG           | Cycle time
- * With the machine's picture (hmi_machine_t.values_image, user 2026-12-15) the Heights card is wider
- * (columns 3 : 5 : 5 : 3) and holds three columns: values 1 and 3, the picture, values 2 and 4.
+ * With the machine's picture (hmi_machine_t.values_image, user 2026-12-15: as large as possible) the
+ * Heights card is wider (columns 9 : 20 : 20 : 9) and holds three columns: values 1 and 2 (top down),
+ * the picture, values 4 and 3, so the values go round the picture like the points round the jig.
  */
 static void figures(lv_obj_t *col)
 {
     static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    static const int32_t cols_pic[] = {LV_GRID_FR(3), LV_GRID_FR(5), LV_GRID_FR(5), LV_GRID_FR(3), LV_GRID_TEMPLATE_LAST};
+    static const int32_t cols_pic[] = {LV_GRID_FR(9), LV_GRID_FR(20), LV_GRID_FR(20), LV_GRID_FR(9), LV_GRID_TEMPLATE_LAST};
     static const int32_t rows[] = {LV_GRID_FR(1), KPI_H, LV_GRID_TEMPLATE_LAST};
     const hmi_machine_t *mc = hmi_machine();
     const lv_image_dsc_t *pic = mc ? (const lv_image_dsc_t *)mc->values_image : NULL;
@@ -547,11 +559,15 @@ static void figures(lv_obj_t *col)
     lv_obj_t *grid2 = tile_grid(s_ui.val2_card, cols2);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool first = i < HMI_MC_VALUES_1;
-        lv_obj_t *tile = first ? tile_create(grid1, pic ? (i % 2) * 2 : i % 2, i / 2, true)
-                               : tile_create(grid2, 0, i - HMI_MC_VALUES_1, false);
+        /* with the picture: 1 at the top left, 2 under it, 3 at the bottom right, 4 over it */
+        static const uint8_t pic_col[HMI_MC_VALUES_1] = {0, 0, 2, 2}, pic_row[HMI_MC_VALUES_1] = {0, 1, 1, 0};
+        lv_obj_t *tile = !first ? tile_create(grid2, 0, i - HMI_MC_VALUES_1, false)
+                         : pic  ? tile_create(grid1, pic_col[i], pic_row[i], true)
+                                : tile_create(grid1, i % 2, i / 2, true);
         s_ui.val_tile[i] = tile;
         if (first && pic) {
-            tile_lines_stacked(tile, i, (i % 2) != 0);
+            lv_obj_set_style_pad_hor(tile, 8, 0);
+            tile_lines_stacked(tile, i, pic_col[i] != 0);
             continue;
         }
         /* Name as large as the value, at the left of its line (user, 2026-12-04) */

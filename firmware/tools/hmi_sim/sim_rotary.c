@@ -136,8 +136,8 @@ static const hmi_mc_param_t s_params[] = {
 };
 
 /* The jig picture, as in apps/rotary/main/app_hmi.c (sim_build.py embeds images/jig.bin). */
-#define JIG_W 230
-#define JIG_H 221
+#define JIG_W 344
+#define JIG_H 330
 extern const uint8_t jig_start[] asm("_binary_jig_bin_start");
 #if BOARD_UI_H_RES >= 1280
 static const lv_image_dsc_t s_jig = {

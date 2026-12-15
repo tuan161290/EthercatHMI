@@ -427,10 +427,10 @@ static const hmi_mc_param_t s_params[] = {
 
 /* The jig seen from above, between the heights on Main (user, 2026-12-15): images/jig.png ->
  * images/jig.bin (ARGB8888, white made transparent) by
- * `tools/img2argb.ps1 -Src apps/rotary/main/images/jig.png -Width 230`. Sized for the 1280-wide
+ * `tools/img2argb.ps1 -Src apps/rotary/main/images/jig.png -Width 344`. Sized for the 1280-wide
  * HMI (Waveshare board); on a smaller screen the heights stay 2 x 2 without it. */
-#define JIG_W 230
-#define JIG_H 221
+#define JIG_W 344
+#define JIG_H 330
 extern const uint8_t jig_start[] asm("_binary_jig_bin_start");
 #if BOARD_UI_H_RES >= 1280
 static const lv_image_dsc_t s_jig = {
