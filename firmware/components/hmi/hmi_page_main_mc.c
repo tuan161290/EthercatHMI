@@ -480,20 +480,43 @@ static void kpi(lv_obj_t *grid, int i, const char *caption, uint32_t color)
     s_ui.kpi_sub[i] = hmi_label(c, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
 }
 
+/* The name, then the value (larger) and the caption under it, at the left of a tile, or at its right
+ * (`right`: the tiles right of the machine's picture, so the values frame it). */
+static void tile_lines_stacked(lv_obj_t *tile, int i, bool right)
+{
+    const lv_flex_align_t side = right ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START;
+    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, side, side);
+    s_ui.val_name[i] = hmi_label(tile, "", HMI_FS_HEAD, HMI_SEMIBOLD, HMI_TEXT);
+    lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);
+    lv_obj_set_flex_align(vr, side, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    s_ui.val_value[i] = hmi_label(vr, "", HMI_TITLE_PX, HMI_SEMIBOLD, HMI_TEXT);
+    s_ui.val_unit[i] = hmi_label(vr, "", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_style_pad_bottom(s_ui.val_unit[i], 4, 0);
+    s_ui.val_caption[i] = hmi_label(tile, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
+    lv_obj_set_width(s_ui.val_caption[i], LV_PCT(100)); /* "P03 · max +0.06" may take two lines */
+    lv_obj_set_style_text_align(s_ui.val_caption[i], right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(s_ui.val_caption[i], LV_LABEL_LONG_MODE_WRAP);
+}
+
 /*
- * The figures in cards of their own, on one grid of four equal columns so their edges line up (user,
+ * The figures in cards of their own, on one grid of four columns so their edges line up (user,
  * 2026-12-04; one card for all of them was tried and not wanted):
  *   Last result | Heights: values 1-4, 2 x 2 | Spread: values 5, 6
  *   Total       | OK          | NG           | Cycle time
+ * With the machine's picture (hmi_machine_t.values_image, user 2026-12-15) the Heights card is wider
+ * (columns 3 : 5 : 5 : 3) and holds three columns: values 1 and 3, the picture, values 2 and 4.
  */
 static void figures(lv_obj_t *col)
 {
     static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static const int32_t cols_pic[] = {LV_GRID_FR(3), LV_GRID_FR(5), LV_GRID_FR(5), LV_GRID_FR(3), LV_GRID_TEMPLATE_LAST};
     static const int32_t rows[] = {LV_GRID_FR(1), KPI_H, LV_GRID_TEMPLATE_LAST};
+    const hmi_machine_t *mc = hmi_machine();
+    const lv_image_dsc_t *pic = mc ? (const lv_image_dsc_t *)mc->values_image : NULL;
     lv_obj_t *grid = hmi_box(col, -1, 0);
     lv_obj_set_width(grid, LV_PCT(100));
     lv_obj_set_flex_grow(grid, 1);
-    lv_obj_set_grid_dsc_array(grid, cols, rows);
+    lv_obj_set_grid_dsc_array(grid, pic ? cols_pic : cols, rows);
     lv_obj_set_style_pad_column(grid, 10, 0);
     lv_obj_set_style_pad_row(grid, 10, 0);
 
@@ -512,15 +535,25 @@ static void figures(lv_obj_t *col)
     lv_label_set_long_mode(s_ui.res_detail, LV_LABEL_LONG_MODE_WRAP);
 
     static const int32_t cols1[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+    static const int32_t cols1_pic[] = {LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
     static const int32_t cols2[] = {LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-    lv_obj_t *grid1 = tile_grid(figure_card(grid, 1, 2, "Values", &s_ui.val_title), cols1);
+    lv_obj_t *grid1 = tile_grid(figure_card(grid, 1, 2, "Values", &s_ui.val_title), pic ? cols1_pic : cols1);
+    if (pic) {
+        lv_obj_t *im = lv_image_create(grid1);
+        lv_image_set_src(im, pic);
+        lv_obj_set_grid_cell(im, LV_GRID_ALIGN_CENTER, 1, 1, LV_GRID_ALIGN_CENTER, 0, 2);
+    }
     s_ui.val2_card = figure_card(grid, 3, 1, "", &s_ui.val2_title);
     lv_obj_t *grid2 = tile_grid(s_ui.val2_card, cols2);
     for (int i = 0; i < HMI_MC_VALUES; i++) {
         const bool first = i < HMI_MC_VALUES_1;
-        lv_obj_t *tile = first ? tile_create(grid1, i % 2, i / 2, true)
+        lv_obj_t *tile = first ? tile_create(grid1, pic ? (i % 2) * 2 : i % 2, i / 2, true)
                                : tile_create(grid2, 0, i - HMI_MC_VALUES_1, false);
         s_ui.val_tile[i] = tile;
+        if (first && pic) {
+            tile_lines_stacked(tile, i, (i % 2) != 0);
+            continue;
+        }
         /* Name as large as the value, at the left of its line (user, 2026-12-04) */
         lv_obj_t *vr = hmi_box(tile, LV_FLEX_FLOW_ROW, 4);
         lv_obj_set_width(vr, LV_PCT(100));

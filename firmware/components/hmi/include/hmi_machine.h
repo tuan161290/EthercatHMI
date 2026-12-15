@@ -120,6 +120,10 @@ typedef struct {
     const char *org_text;
     /** Main shows a Master button (measure the master part) that asks with this text first; NULL = no button */
     const char *master_text;
+    /** Main: a picture (an lv_image_dsc_t, drawn at its own size) between the first HMI_MC_VALUES_1
+     *  values, e.g. the part with its check points: those values then stand two left and two right
+     *  of it. NULL = the values as 2 x 2 tiles */
+    const void *values_image;
 
     /* ---- Manual ---- */
     bool no_actuators;       /*!< Hide the Actuators pill */

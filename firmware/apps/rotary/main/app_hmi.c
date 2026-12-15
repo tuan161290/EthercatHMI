@@ -9,8 +9,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "board_lcd_res.h"
 #include "field.h"
 #include "hmi_machine.h"
+#include "lvgl.h"
 #include "rotary_io.h"
 #include "seq.h"
 
@@ -423,6 +425,25 @@ static const hmi_mc_param_t s_params[] = {
     {"M4 \xC2\xB7 master height at P04", "mm", -199.9999, 199.9999, 4, mval_get_3, mval_set_3, MST},
 };
 
+/* The jig seen from above, between the heights on Main (user, 2026-12-15): images/jig.png ->
+ * images/jig.bin (ARGB8888, white made transparent) by
+ * `tools/img2argb.ps1 -Src apps/rotary/main/images/jig.png -Width 230`. Sized for the 1280-wide
+ * HMI (Waveshare board); on a smaller screen the heights stay 2 x 2 without it. */
+#define JIG_W 230
+#define JIG_H 221
+extern const uint8_t jig_start[] asm("_binary_jig_bin_start");
+#if BOARD_UI_H_RES >= 1280
+static const lv_image_dsc_t s_jig = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888, .w = JIG_W, .h = JIG_H,
+               .stride = JIG_W * 4},
+    .data_size = JIG_W * JIG_H * 4,
+    .data = jig_start,
+};
+#define JIG_IMAGE (&s_jig)
+#else
+#define JIG_IMAGE NULL
+#endif
+
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
@@ -435,6 +456,7 @@ static const hmi_machine_t s_machine = {
                    "heights as the master M1-M4. Nothing is judged or counted. Each later cycle is NG "
                    "when a height differs from its master by more than that point's master "
                    "tolerance (Settings \xE2\x80\xBA Measuring).",
+    .values_image = JIG_IMAGE,
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
