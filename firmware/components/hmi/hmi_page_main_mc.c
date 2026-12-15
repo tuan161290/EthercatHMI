@@ -11,6 +11,7 @@
  * Polled every POLL_MS; texts change only when they differ (hmi_set_text).
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "hmi_internal.h"
@@ -20,6 +21,8 @@
 #define CYCLE_MS  50     /* the running cycle time only */
 #define KPI_H     100    /* the counter cards, and Master and Counters 0 beside them */
 #define RIGHT_W   256
+#define MARK_R    10     /* ring round a measuring point on the machine's picture (px, to the line's middle) */
+#define MARK_W    3      /* width of that ring and of its leader line */
 #define BTN_W11   0xFDFDFD /* a Windows 11 standard button: near-white, hairline stroke, darker bottom edge */
 #define C_ORG     0x4682B4 /* SteelBlue */
 #define C_RESET   0xE06C00 /* orange */
@@ -42,6 +45,7 @@ typedef struct {
     uint8_t shown_tone[HMI_MC_VALUES]; /* hmi_mc_tone_t; 0 = normal, as the tiles are built */
     bool note_is_alarm; /* the note line shows the latest alarm: a tap opens Alarms */
     bool stacked;       /* the first values beside the machine's picture: their caption on two lines */
+    lv_obj_t *pic;      /* the machine's picture, NULL = none */
 } ui_t;
 
 static ui_t s_ui;
@@ -479,6 +483,73 @@ static void tile_lines_stacked(lv_obj_t *tile, int i, bool right)
 }
 
 /*
+ * The measuring points on the machine's picture (hmi_machine_t.values_mark, user 2026-12-15): a ring
+ * on each point and a leader line from its value's tile, drawn over the tiles and the picture once
+ * they are drawn. The line leaves the tile's side that faces the picture, a fifth of the tile's
+ * height from its outer end (top for the upper tiles, bottom for the lower ones), runs level, then
+ * turns at 45 degrees to the ring.
+ */
+static void marks_draw_cb(lv_event_t *e)
+{
+    const hmi_machine_t *mc = hmi_machine();
+    if (mc == NULL || s_ui.pic == NULL) {
+        return;
+    }
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t pa;
+    lv_obj_get_coords(s_ui.pic, &pa);
+    lv_draw_line_dsc_t ld;
+    lv_draw_line_dsc_init(&ld);
+    ld.color = HMI_C(HMI_TEXT);
+    ld.width = MARK_W;
+    ld.round_start = 1;
+    ld.round_end = 1;
+    lv_draw_arc_dsc_t ad;
+    lv_draw_arc_dsc_init(&ad);
+    ad.color = HMI_C(HMI_TEXT);
+    ad.width = MARK_W;
+    ad.start_angle = 0;
+    ad.end_angle = 360;
+    ad.radius = MARK_R + MARK_W / 2; /* LVGL: the outer edge; the width goes inwards */
+    for (int i = 0; i < HMI_MC_VALUES_1; i++) {
+        const int16_t *m = mc->values_mark[i];
+        if ((m[0] == 0 && m[1] == 0) || s_ui.val_tile[i] == NULL || lv_obj_is_hidden(s_ui.val_tile[i])) {
+            continue;
+        }
+        const int32_t cx = pa.x1 + m[0], cy = pa.y1 + m[1];
+        lv_area_t ta;
+        lv_obj_get_coords(s_ui.val_tile[i], &ta);
+        const bool left = ta.x2 < cx;
+        const bool upper = (ta.y1 + ta.y2) / 2 < (pa.y1 + pa.y2) / 2;
+        const int32_t sx = left ? ta.x2 : ta.x1;
+        const int32_t sy = upper ? ta.y1 + lv_area_get_height(&ta) / 5 : ta.y2 - lv_area_get_height(&ta) / 5;
+        /* the bend: 45 degrees from the ring, but not inside the tile */
+        int32_t dy = cy > sy ? cy - sy : sy - cy;
+        int32_t bx = left ? cx - dy : cx + dy;
+        if (left ? bx < sx + 8 : bx > sx - 8) {
+            bx = left ? sx + 8 : sx - 8;
+        }
+        /* the slanted part ends on the ring */
+        const float vx = (float)(bx - cx), vy = (float)(sy - cy);
+        const float len = sqrtf(vx * vx + vy * vy);
+        const float k = len > 0.0f ? (float)(MARK_R + MARK_W / 2) / len : 0.0f;
+        ld.p1.x = sx;
+        ld.p1.y = sy;
+        ld.p2.x = bx;
+        ld.p2.y = sy;
+        lv_draw_line(layer, &ld);
+        ld.p1.x = bx;
+        ld.p1.y = sy;
+        ld.p2.x = (lv_value_precise_t)(cx + vx * k);
+        ld.p2.y = (lv_value_precise_t)(cy + vy * k);
+        lv_draw_line(layer, &ld);
+        ad.center.x = cx;
+        ad.center.y = cy;
+        lv_draw_arc(layer, &ad);
+    }
+}
+
+/*
  * The figures in cards of their own, on one grid of four columns so their edges line up (user,
  * 2026-12-04; one card for all of them was tried and not wanted):
  *   Last result | Heights: values 1-4, 2 x 2 | Spread: values 5, 6
@@ -523,6 +594,8 @@ static void figures(lv_obj_t *col)
         lv_obj_t *im = lv_image_create(grid1);
         lv_image_set_src(im, pic);
         lv_obj_set_grid_cell(im, LV_GRID_ALIGN_CENTER, 1, 1, LV_GRID_ALIGN_CENTER, 0, 2);
+        s_ui.pic = im;
+        lv_obj_add_event_cb(grid1, marks_draw_cb, LV_EVENT_DRAW_POST, NULL);
     }
     s_ui.val2_card = figure_card(grid, 3, 1, "", &s_ui.val2_title);
     lv_obj_t *grid2 = tile_grid(s_ui.val2_card, cols2);

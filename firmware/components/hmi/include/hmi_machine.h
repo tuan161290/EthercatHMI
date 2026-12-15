@@ -124,6 +124,9 @@ typedef struct {
      *  values, e.g. the part with its check points: those values then stand two left and two right
      *  of it. NULL = the values as 2 x 2 tiles */
     const void *values_image;
+    /** Where each of the first HMI_MC_VALUES_1 values is measured on values_image, in its pixels (x, y):
+     *  a ring is drawn there and a leader line from the value's tile to it. {0, 0} = none */
+    int16_t values_mark[HMI_MC_VALUES_1][2];
 
     /* ---- Manual ---- */
     bool no_actuators;       /*!< Hide the Actuators pill */
