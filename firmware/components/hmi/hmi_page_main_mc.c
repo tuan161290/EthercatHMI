@@ -20,10 +20,7 @@
 #define CYCLE_MS  50     /* the running cycle time only */
 #define KPI_H     100    /* the counter cards, and Master and Counters 0 beside them */
 #define RIGHT_W   256
-#define GLOW_W    20     /* the glow round an OK/NG result or height (px of blur) */
-#define GLOW_OK   0x22C55E /* glow colours: brighter than the text colours, so the edge lights up */
-#define GLOW_NG   0xEF4444
-#define GLOW_ERR  0xF59E0B
+#define BTN_W11   0xFDFDFD /* a Windows 11 standard button: near-white, hairline stroke, darker bottom edge */
 #define C_ORG     0x4682B4 /* SteelBlue */
 #define C_RESET   0xE06C00 /* orange */
 #define NONE      "\xE2\x80\x94" /* em dash */
@@ -168,38 +165,16 @@ static void show_state(const hmi_mc_status_t *st)
     hmi_set_text(s_ui.state, st->state < 5 ? names[st->state] : "?");
 }
 
-/*
- * The look of the result box and of a height tile by verdict (user, 2026-12-14: no grey fill, and a
- * green or red glow for OK and NG; the one exception to the theme's "no shadows"):
- *   no verdict: no fill, only the cards' hairline stroke;
- *   with one (fg != 0): a light fill of its colour, a stroke and a glow round the box in fg.
- * Set only when the verdict changes (each call redraws the box and its glow).
- */
-static uint32_t glow_of(uint32_t fg)
-{
-    return fg == HMI_SUCCESS ? GLOW_OK : fg == HMI_CRITICAL ? GLOW_NG : GLOW_ERR;
-}
-
-static void verdict_style(lv_obj_t *o, uint32_t fg, uint32_t bg)
+/* The look of the last result's box and of a height's tile: no grey fill (user, 2026-12-14), the
+ * cards' hairline stroke, and with a verdict (`on`) its light colour `bg` as the fill (user,
+ * 2026-12-15: no glow, the colour only). Set only when the verdict changes. */
+static void verdict_style(lv_obj_t *o, bool on, uint32_t bg)
 {
     lv_obj_set_style_border_width(o, 1, 0);
-    if (fg == 0) {
-        lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_color(o, lv_color_black(), 0);
-        lv_obj_set_style_border_opa(o, HMI_STROKE_OPA, 0);
-        lv_obj_set_style_shadow_width(o, 0, 0);
-        return;
-    }
-    lv_obj_set_style_bg_color(o, HMI_C(bg), 0);
-    lv_obj_set_style_bg_opa(o, LV_OPA_90, 0);
-    lv_obj_set_style_border_color(o, HMI_C(fg), 0);
-    lv_obj_set_style_border_opa(o, LV_OPA_60, 0);
-    lv_obj_set_style_shadow_color(o, HMI_C(glow_of(fg)), 0);
-    lv_obj_set_style_shadow_opa(o, LV_OPA_80, 0);
-    lv_obj_set_style_shadow_spread(o, 2, 0);
-    lv_obj_set_style_shadow_offset_x(o, 0, 0);
-    lv_obj_set_style_shadow_offset_y(o, 0, 0);
-    lv_obj_set_style_shadow_width(o, GLOW_W, 0);
+    lv_obj_set_style_border_color(o, lv_color_black(), 0);
+    lv_obj_set_style_border_opa(o, HMI_STROKE_OPA, 0);
+    lv_obj_set_style_bg_color(o, HMI_C(on ? bg : HMI_WHITE), 0);
+    lv_obj_set_style_bg_opa(o, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 }
 
 static void show_result(const hmi_mc_status_t *st)
@@ -210,16 +185,16 @@ static void show_result(const hmi_mc_status_t *st)
     }
     s_ui.shown_result = (int8_t)st->result;
     const char *text = NONE;
-    uint32_t bg = 0, fg = HMI_TEXT_2, glow = 0; /* glow: the verdict's colour, 0 = none */
+    uint32_t bg = 0, fg = HMI_TEXT_2; /* bg: the verdict's fill, 0 = none */
     switch (st->result) {
-    case HMI_MC_RES_OK: text = "OK"; bg = HMI_SUCCESS_BG; fg = glow = HMI_SUCCESS; break;
-    case HMI_MC_RES_NG: text = "NG"; bg = HMI_CRITICAL_BG; fg = glow = HMI_CRITICAL; break;
-    case HMI_MC_RES_ERROR: text = "Error"; bg = HMI_CAUTION_BG; fg = glow = HMI_CAUTION; break;
+    case HMI_MC_RES_OK: text = "OK"; bg = HMI_SUCCESS_BG; fg = HMI_SUCCESS; break;
+    case HMI_MC_RES_NG: text = "NG"; bg = HMI_CRITICAL_BG; fg = HMI_CRITICAL; break;
+    case HMI_MC_RES_ERROR: text = "Error"; bg = HMI_CAUTION_BG; fg = HMI_CAUTION; break;
     case HMI_MC_RES_ABORTED: text = "Stopped"; break;
     case HMI_MC_RES_MASTER: text = "Master"; fg = HMI_ACCENT; break;
     default: break;
     }
-    verdict_style(s_ui.res_box, glow, bg);
+    verdict_style(s_ui.res_box, bg != 0, bg);
     lv_obj_set_style_text_color(s_ui.res_label, HMI_C(fg), 0);
     lv_obj_set_style_text_font(s_ui.res_label,
                                hmi_font(st->result == HMI_MC_RES_OK || st->result == HMI_MC_RES_NG ? HMI_FS_HUGE : HMI_FS_HEAD,
@@ -287,6 +262,15 @@ static void show_note(const hmi_mc_status_t *st)
 
 /* START, STOP, ORG and RESET show the state: the ones that apply are filled, the others outlined in
  * their colour (ORG and RESET: user, 2026-12-04). */
+/* A Windows 11 button (user, 2026-12-15): standard (near-white, hairline stroke, darker bottom edge),
+ * or with `fill` an accent button filled in that colour. Pressed: shaded, as hmi_filled_button(). */
+static void w11_style(lv_obj_t *b, uint32_t fill)
+{
+    hmi_set_bg_color(b, fill ? fill : BTN_W11);
+    hmi_style_num(b, LV_STYLE_BORDER_OPA, fill ? LV_OPA_20 : HMI_STROKE_OPA, 0);
+    hmi_button_edge(b, fill ? LV_OPA_40 : HMI_ELEV_OPA);
+}
+
 static void show_actions(const hmi_mc_status_t *st)
 {
     static const uint32_t colors[ACT_COUNT] = {HMI_SUCCESS, HMI_CRITICAL, C_ORG, C_RESET};
@@ -300,14 +284,12 @@ static void show_actions(const hmi_mc_status_t *st)
             continue;
         }
         s_ui.shown_act[k] = (int8_t)on[k];
-        lv_obj_set_style_bg_color(s_ui.act_btn[k], HMI_C(on[k] ? colors[k] : HMI_WHITE), 0);
-        lv_obj_set_style_border_width(s_ui.act_btn[k], 2, 0);
-        lv_obj_set_style_border_color(s_ui.act_btn[k], HMI_C(colors[k]), 0);
-        lv_obj_set_style_border_opa(s_ui.act_btn[k], LV_OPA_COVER, 0);
-        const uint32_t fg = on[k] ? HMI_WHITE : colors[k];
-        hmi_icon_set_color(s_ui.act_icon[k], fg);
-        lv_obj_set_style_text_color(s_ui.act_label[k], HMI_C(fg), 0);
-        lv_obj_set_style_text_color(s_ui.act_sub[k], HMI_C(fg), 0);
+        /* the state that applies: filled in the button's colour; otherwise a standard button
+         * with the icon in that colour */
+        w11_style(s_ui.act_btn[k], on[k] ? colors[k] : 0);
+        hmi_icon_set_color(s_ui.act_icon[k], on[k] ? HMI_WHITE : colors[k]);
+        hmi_set_text_color(s_ui.act_label[k], on[k] ? HMI_WHITE : HMI_TEXT);
+        hmi_set_text_color(s_ui.act_sub[k], on[k] ? HMI_WHITE : HMI_TEXT_2);
         hmi_set_text(s_ui.act_sub[k], on[k] ? subs[k] : " ");
     }
 }
@@ -355,10 +337,7 @@ static void refresh(void)
             s_ui.shown_tone[i] = tone;
             lv_obj_set_style_text_color(s_ui.val_value[i], HMI_C(hmi_tone_color(tone)), 0);
             if (i < HMI_MC_VALUES_1) { /* the heights; the values of the second card show it in the text only */
-                verdict_style(s_ui.val_tile[i],
-                              tone == HMI_MC_TONE_GOOD  ? HMI_SUCCESS
-                              : tone == HMI_MC_TONE_BAD ? HMI_CRITICAL
-                                                        : 0,
+                verdict_style(s_ui.val_tile[i], tone == HMI_MC_TONE_GOOD || tone == HMI_MC_TONE_BAD,
                               tone == HMI_MC_TONE_GOOD ? HMI_SUCCESS_BG : HMI_CRITICAL_BG);
             }
         }
@@ -442,7 +421,7 @@ static lv_obj_t *tile_create(lv_obj_t *grid, int col, int row, bool filled)
     lv_obj_set_style_pad_ver(t, 6, 0);
     lv_obj_set_style_radius(t, 6, 0);
     if (filled) {
-        verdict_style(t, 0, 0);
+        verdict_style(t, false, 0);
     }
     lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     return t;
@@ -460,13 +439,6 @@ static lv_obj_t *figure_card(lv_obj_t *grid, int col, int cols, const char *titl
     return c;
 }
 
-/* The glow reaches GLOW_W / 2 + spread past a tile: the tiles' grid may draw that far outside itself,
- * into the card's padding (LVGL clips children to the parent's area plus its ext draw size). */
-static void glow_room_cb(lv_event_t *e)
-{
-    lv_event_set_ext_draw_size(e, GLOW_W / 2 + 4);
-}
-
 /* The tiles' grid of a values card: two rows. */
 static lv_obj_t *tile_grid(lv_obj_t *card, const int32_t *cols)
 {
@@ -477,9 +449,6 @@ static lv_obj_t *tile_grid(lv_obj_t *card, const int32_t *cols)
     lv_obj_set_grid_dsc_array(g, cols, rows);
     lv_obj_set_style_pad_column(g, 8, 0);
     lv_obj_set_style_pad_row(g, 8, 0);
-    lv_obj_set_overflow_visible(g, true); /* the tiles' glow reaches into the card's padding */
-    lv_obj_add_event_cb(g, glow_room_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
-    lv_obj_refresh_ext_draw_size(g);
     return g;
 }
 
@@ -538,7 +507,7 @@ static void figures(lv_obj_t *col)
     lv_obj_set_flex_grow(s_ui.res_box, 1);
     lv_obj_set_style_pad_hor(s_ui.res_box, 2, 0);
     lv_obj_set_style_radius(s_ui.res_box, 6, 0);
-    verdict_style(s_ui.res_box, 0, 0);
+    verdict_style(s_ui.res_box, false, 0);
     lv_obj_set_flex_align(s_ui.res_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     s_ui.res_label = hmi_label(s_ui.res_box, NONE, HMI_FS_HUGE, HMI_SEMIBOLD, HMI_TEXT_2);
     s_ui.res_detail = hmi_label(s_ui.res_box, " ", HMI_FS_SMALL, HMI_REGULAR, HMI_TEXT_2);
@@ -602,16 +571,18 @@ static lv_obj_t *grow_row(lv_obj_t *col, int32_t min_h, int grow)
 
 static void row_button(lv_obj_t *row, const char *text, lv_event_cb_t cb)
 {
-    lv_obj_t *b = hmi_control(row, 0, LV_PCT(100));
+    lv_obj_t *b = hmi_filled_button(row, LV_PCT(100), BTN_W11, 8);
+    w11_style(b, 0);
     lv_obj_set_flex_grow(b, 1);
+    lv_obj_set_width(b, 0);
     hmi_label(b, text, HMI_FS_LARGE, HMI_REGULAR, HMI_TEXT);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
 }
 
-/* START, STOP, ORG or RESET: icon over the word, and the state ("Running", ...) under it when it applies. */
+/* Start, Stop, ORG or Reset: icon over the word, and the state ("Running", ...) under it when it applies. */
 static void action_button(lv_obj_t *row, int k, hmi_icon_t icon, const char *text, lv_event_cb_t cb)
 {
-    lv_obj_t *b = hmi_filled_button(row, LV_PCT(100), HMI_WHITE, 8); /* colours: show_actions() */
+    lv_obj_t *b = hmi_filled_button(row, LV_PCT(100), BTN_W11, 8); /* colours: show_actions() */
     lv_obj_set_flex_grow(b, 1);
     lv_obj_set_width(b, 0);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
@@ -627,14 +598,14 @@ static void action_button(lv_obj_t *row, int k, hmi_icon_t icon, const char *tex
 /*
  * Right column: START and STOP side by side (a machine without a start from
  * the screen gets its start hint and Stop instead); ORG and Reset; Counters 0 at the bottom, as
- * level with the counter cards beside it. START / STOP and ORG / Reset share the free height.
+ * level with the counter cards beside it. Start / Stop and ORG / Reset share the free height.
  */
 static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
 {
     if (mc->screen_start) {
         lv_obj_t *run = grow_row(col, 120, 3);
-        action_button(run, ACT_START, HMI_ICON_PLAY, "START", on_start);
-        action_button(run, ACT_STOP, HMI_ICON_STOP, "STOP", on_stop);
+        action_button(run, ACT_START, HMI_ICON_PLAY, "Start", on_start);
+        action_button(run, ACT_STOP, HMI_ICON_STOP, "Stop", on_stop);
     } else {
         lv_obj_t *hint = hmi_card(col, 10, 14, 0);
         lv_obj_set_width(hint, LV_PCT(100));
@@ -660,7 +631,7 @@ static void build_right(lv_obj_t *col, const hmi_machine_t *mc)
     if (mc->org_text) {
         action_button(row, ACT_ORG, HMI_ICON_HOME, "ORG", on_org);
     }
-    action_button(row, ACT_RESET, HMI_ICON_RESET, "RESET", on_reset);
+    action_button(row, ACT_RESET, HMI_ICON_RESET, "Reset", on_reset);
 
     row = hmi_box(col, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_size(row, LV_PCT(100), KPI_H); /* level with the counter cards */

@@ -44,7 +44,7 @@ static void status_cb(hmi_mc_status_t *o)
     o->auto_mode = s_auto;
     o->at_origin = s_auto; /* so main and main_manual show both looks of ORG */
     snprintf(o->step, sizeof(o->step),
-             s_auto ? "Press START or both start buttons" : "Manual mode \xC2\xB7 start disabled");
+             s_auto ? "Press Start or both start buttons" : "Manual mode \xC2\xB7 start disabled");
     o->cycle_ms = 6420;
     o->result = HMI_MC_RES_NG;
     snprintf(o->result_detail, sizeof(o->result_detail), "P03 +0.06 mm\nvs master \xC2\xB1" "0.05");

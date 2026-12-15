@@ -96,7 +96,8 @@ Màu trạng thái lấy theo bảng màu hệ thống của WinUI (SystemFillCo
   - Không vẽ khi đang nhấn (control phẳng xuống) và khi nền object trong suốt (segment chưa chọn).
   - Độ đậm: pill và segment 16 %, ô nhập 45 % (`hmi_field_style()`, dùng ở Settings › Servo và Time).
 - **Không dùng shadow** (tốn CPU trong LVGL). Dialog có thể dùng shadow nhỏ (width ≤ 16).
-  - Ngoại lệ (người dùng 2026-12-14): ô kết quả và ô H1–H4 trên trang Main của máy (`hmi_page_main_mc.c`) có quầng sáng xanh lá, đỏ hoặc vàng cam khi có kết quả OK, NG hoặc Error. Chưa có kết quả thì ô không tô nền, chỉ có viền mảnh.
+  - Không còn ngoại lệ: quầng sáng quanh ô kết quả và ô H1–H4 trên trang Main của máy (2026-12-14) đã bỏ theo yêu cầu người dùng (2026-12-15). Các ô đó chỉ có viền mảnh; khi có kết quả OK, NG hoặc Error thì tô nền nhạt cùng màu.
+  - Nút trên trang Main của máy (Start, Stop, ORG, Reset, Master, Counters 0; người dùng 2026-12-15) theo kiểu Windows 11: nút chuẩn gần trắng `#FDFDFD`, viền mảnh, mép dưới đậm hơn, biểu tượng mang màu của nút; nút đang đúng trạng thái tô đặc màu của nút, chữ trắng (accent button). Chữ viết thường đầu câu.
 - **Bo góc:** 4 px cho control, 8 px cho thẻ, `LV_RADIUS_CIRCLE` cho pill và chip.
 - **Vùng chạm:** tối thiểu 40 px; 44 px trở lên cho jog, Start/Stop và chọn trục.
 - **Huỷ chạm khi trượt ra** (như Windows, người dùng yêu cầu 2026-10-11; `hmi_touch_slide_cancel()` trong `hmi_widgets.c`):

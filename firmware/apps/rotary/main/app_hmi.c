@@ -132,7 +132,7 @@ static void status_cb(hmi_mc_status_t *o)
         o->cycle_ms = s.elapsed_ms;
         break;
     case SEQ_ST_READY:
-        snprintf(o->step, sizeof(o->step), "Press START or both start buttons");
+        snprintf(o->step, sizeof(o->step), "Press Start or both start buttons");
         o->cycle_ms = s.cycle_ms;
         break;
     case SEQ_ST_ALARM:
