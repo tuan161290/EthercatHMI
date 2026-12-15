@@ -457,9 +457,10 @@ static const hmi_machine_t s_machine = {
                    "when a height differs from its master by more than that point's master "
                    "tolerance (Settings \xE2\x80\xBA Measuring).",
     .values_image = JIG_IMAGE,
-    /* H1-H4 on the orange ring of jig.bin (centre 165,164, radius 144 to the middle of the band), at
-     * 45 degrees: H1 top left, H2 bottom left, H3 bottom right, H4 top right (user's sketch, 2026-12-15) */
-    .values_mark = {{64, 63}, {64, 266}, {267, 266}, {267, 63}},
+    /* H1-H4 divide the orange ring of jig.bin into four equal arcs (user, 2026-12-15): at 135, 225, 315
+     * and 45 degrees on the middle of the band. Circles fitted to the band's inner and outer edges
+     * (0.8 px at most off): centre (165.49, 164.20), radius 138.30 and 150.07, middle 144.19. */
+    .values_mark = {{64, 62}, {64, 266}, {267, 266}, {267, 62}},
     .no_actuators = true,
     .no_homing = true,
     .teach_axis = "AX1",
