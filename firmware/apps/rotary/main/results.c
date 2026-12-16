@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include "esp_attr.h"
 #include "esp_console.h"
 #include "esp_log.h"
@@ -192,6 +194,65 @@ static void alarm_cb(void *arg)
 
 /* ---- Console ---- */
 
+/* "res ls": the files in the disk's root folder */
+static void disk_ls(void)
+{
+    DIR *d = opendir(USB_DISK_MOUNT);
+    if (d == NULL) {
+        printf("cannot list " USB_DISK_MOUNT "\n");
+        return;
+    }
+    struct dirent *e;
+    int n = 0;
+    while ((e = readdir(d)) != NULL) {
+        char path[300];
+        struct stat st;
+        snprintf(path, sizeof(path), USB_DISK_MOUNT "/%s", e->d_name);
+        if (stat(path, &st) == 0) {
+            printf("%10ld  %s%s\n", (long)st.st_size, e->d_name, S_ISDIR(st.st_mode) ? "/" : "");
+            n++;
+        }
+    }
+    closedir(d);
+    printf("%d file(s)\n", n);
+}
+
+/* "res cat [file] [n]": the last n lines of a file (default: the one written last, 20 lines) */
+static void disk_cat(const char *name, int lines)
+{
+    char path[USB_DISK_FILE_LEN + 8];
+    snprintf(path, sizeof(path), USB_DISK_MOUNT "/%s", name);
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        printf("cannot open %s\n", path);
+        return;
+    }
+    static EXT_RAM_BSS_ATTR char buf[8192];
+    long start = 0;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        const long size = ftell(f);
+        start = size > (long)sizeof(buf) - 1 ? size - ((long)sizeof(buf) - 1) : 0;
+        printf("%s: %ld bytes\n", path, size);
+    }
+    fseek(f, start, SEEK_SET);
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    /* back from the end over `lines` line ends (a last line end does not count) */
+    size_t at = n;
+    int seen = 0;
+    while (at > 0) {
+        if (buf[at - 1] == '\n' && at != n && ++seen > lines) {
+            break;
+        }
+        at--;
+    }
+    fputs(buf + at, stdout);
+    if (n && buf[n - 1] != '\n') {
+        printf("\n(no line end at the end of the file)\n");
+    }
+}
+
 static int cmd_res(int argc, char **argv)
 {
     const char *op = argc > 1 ? argv[1] : "";
@@ -205,6 +266,25 @@ static int cmd_res(int argc, char **argv)
     } else if (strcmp(op, "format") == 0 && argc == 3 && strcmp(argv[2], "yes") == 0) {
         usb_disk_format();
         vTaskDelay(pdMS_TO_TICKS(1000));
+    } else if (strcmp(op, "ls") == 0 || strcmp(op, "cat") == 0) {
+        usb_disk_status_t st;
+        usb_disk_status(&st);
+        if (st.state != USB_DISK_OK) {
+            printf("no USB disk mounted\n");
+            return 1;
+        }
+        if (op[0] == 'l') {
+            disk_ls();
+        } else {
+            const char *name = argc > 2 && atoi(argv[2]) == 0 ? argv[2] : st.file;
+            const char *num = argc > 3 ? argv[3] : argc > 2 && atoi(argv[2]) > 0 ? argv[2] : "20";
+            if (!name[0]) {
+                printf("nothing written yet: res cat <file> [lines]\n");
+                return 1;
+            }
+            disk_cat(name, atoi(num) > 0 ? atoi(num) : 20);
+        }
+        return 0;
     } else if (strcmp(op, "test") == 0) { /* a made-up line, to check the disk without the machine */
         char line[96], day[32] = "";
         if (machine_clock_valid()) {
@@ -222,6 +302,8 @@ static int cmd_res(int argc, char **argv)
         printf("res                    status of the USB disk and the result lines\n"
                "res save on|off        write each cycle's result to the disk (stored)\n"
                "res test               write a made-up line to TEST_Rotary.csv\n"
+               "res ls                 the files on the disk\n"
+               "res cat [file] [n]     the last n lines (20) of a file (the one written last)\n"
                "res eject              write what waits, then release the disk\n"
                "res format yes         format a disk that is not readable (FAT32); erases it\n");
         return 1;
@@ -254,7 +336,7 @@ void results_start(void)
         (void)esp_timer_start_periodic(t, ALARM_MS * 1000ULL);
     }
     const esp_console_cmd_t cmd = {
-        .command = "res", .help = "Results on the USB flash disk: status | save on|off | test | eject | format yes",
+        .command = "res", .help = "Results on the USB flash disk: status | save on|off | test | ls | cat [file] [n] | eject | format yes",
         .func = cmd_res,
     };
     if (esp_console_cmd_register(&cmd) != ESP_OK) {

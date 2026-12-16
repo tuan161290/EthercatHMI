@@ -122,8 +122,14 @@ Người dùng yêu cầu làm theo cơ chế của WatchButtonInspect (`D:\Proj
   - Bật/tắt "Save to USB" lưu ở machine store, key `rot_usb`, mặc định **bật**.
   - Alarm U01, U02 (bảng ở mục 3).
 - **HMI:** ô **USB disk** trong Settings (ô thứ 12, cấp Operator; `hmi_page_usb.c`, qua các hook `disk_*` của `hmi_machine_t`, nên component `hmi` không phụ thuộc `usb_disk`). Trái: công tắc Save to USB, file ghi gần nhất, số dòng đã ghi từ lúc khởi động, đang chờ, bị mất. Phải: trạng thái USB (Ready, No disk, Not FAT32, Formatting, Ejected, Write error), dung lượng trống, Eject, Format. Ở Auto chỉ có Main và Alarms, nên muốn vào trang này phải chuyển Manual; rút USB giữa hai chu trình không cần Eject.
-- **Console** `res`: trạng thái; `res save on|off`; `res test` (ghi một dòng giả vào `TEST_Rotary.csv`); `res eject`; `res format yes`.
-- Đã build và kiểm trong simulator (2026-12-16). **Chưa chạy trên board:** lúc đó board cắm vào PC là board Guition (COM5), không phải board Waveshare của máy rotary. Cần thử: USB cắm thẳng và qua hub CH334F cùng hai cáp PL2303, ghi dòng, rút cắm, Eject, Format, đọc file trên PC.
+- **Console** `res`: trạng thái; `res save on|off`; `res test` (ghi một dòng giả vào `TEST_Rotary.csv`); `res ls` (các file trên USB); `res cat [file] [n]` (n dòng cuối của file, mặc định file ghi gần nhất, 20 dòng: đọc kết quả mà không phải rút USB); `res eject`; `res format yes`.
+- **Chạy trên board Waveshare (2026-12-16):**
+  - USB SanDisk 64 GB (0781:5583, FAT32) ở cổng thứ 3 của hub CH334F, cạnh hai cáp PL2303: nhận ở Full Speed, mount khi khởi động (58,6 GB trống); PLC và đầu đo vẫn chạy bình thường. Cắm vào cổng USB-A nối thẳng P4 thì không thấy gì: với jumper "USB OTG" ở phía hub, cổng đó bị ngắt.
+  - `res test` ghi đúng; Eject nhả USB, U01 hiện, dòng sau đó nằm chờ; nạp lại firmware (khởi động lại) làm mất dòng đang chờ, đúng thiết kế.
+  - Ba chu trình thật (NG, lệch master) ghi đúng vào `20261216_Rotary.csv`, khớp `seq`. Ví dụ: `2026-12-16,16:46:05,NG,13.4800,13.4688,13.5420,13.4800,0.0732,0.1500,0.0253,0.1389,0.1220,-0.0420,6.5,30,9,21`.
+  - RAM trong khi chạy: 92 KB trống, khối lớn nhất 44 KB (trước khi có USB flash: 108 KB và 61 KB).
+  - **Chưa giải thích:** một lần board khởi động lại ngay lúc gửi `seq start` qua console. Đồng hồ còn giữ, nên là reset mềm (panic, watchdog, reset từ host hoặc sụt áp), không phải mất điện; log của lần đó bị lọc mất. Chạy lại `seq start` không lặp lại. Firmware chưa ghi lý do reset.
+  - Chưa thử: rút cắm USB khi đang chạy, Format, mở file trên PC.
 
 ## 6. Console
 
@@ -150,7 +156,7 @@ Người dùng yêu cầu làm theo cơ chế của WatchButtonInspect (`D:\Proj
 | `seq out <hex>\|off` | Thử đầu ra khi máy đứng yên |
 | `seq count reset` | Xóa bộ đếm OK/NG |
 | `res` | USB flash: trạng thái, số dòng đã ghi/đang chờ/bị mất (mục 5c) |
-| `res save on\|off`, `res test`, `res eject`, `res format yes` | Bật/tắt lưu, ghi một dòng thử, nhả USB, format USB không đọc được |
+| `res save on\|off`, `res test`, `res ls`, `res cat [file] [n]`, `res eject`, `res format yes` | Bật/tắt lưu, ghi một dòng thử, liệt kê file, xem các dòng cuối, nhả USB, format USB không đọc được |
 
 ## 7. Kiểm thử
 
