@@ -6,3 +6,7 @@ CONFIG_HMI_DEMO_DATA=n
 # One external hub, no hub behind it.
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_USB_HOST_HUB_MULTI_LEVEL=n
+
+# Results on a USB flash disk (main/results.c, components/usb_disk): file names longer than 8.3,
+# e.g. 20261216_Rotary.csv (as WatchButtonInspect)
+CONFIG_FATFS_LFN_HEAP=y

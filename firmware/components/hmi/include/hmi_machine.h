@@ -90,6 +90,27 @@ typedef enum {
     HMI_MC_CMD_MASTER,   /*!< Measure the master part (only if hmi_machine_t.master_text is set) */
 } hmi_mc_cmd_t;
 
+/** The disk the machine saves its results to (Settings > USB disk; hmi_machine_t.disk_status). */
+typedef enum {
+    HMI_DISK_NONE,       /*!< Nothing plugged in */
+    HMI_DISK_OK,         /*!< Mounted, written to */
+    HMI_DISK_BAD,        /*!< Plugged in, but not readable (no FAT32): Format */
+    HMI_DISK_EJECTED,    /*!< Released: it can be pulled out */
+    HMI_DISK_FORMATTING,
+} hmi_disk_state_t;
+
+typedef struct {
+    uint8_t state;              /*!< hmi_disk_state_t */
+    bool save;                  /*!< Saving to the disk is on */
+    bool write_error;           /*!< The last write failed (full, write protected, ...) */
+    bool format_failed;
+    uint32_t total_mb, free_mb; /*!< Of the mounted disk */
+    uint32_t waiting;           /*!< Results in memory, not on the disk yet (lost at power off) */
+    uint32_t written;           /*!< Results written since start-up */
+    uint32_t lost;              /*!< Results dropped since start-up: more waited than fit in memory */
+    char file[48];              /*!< The file written last */
+} hmi_disk_status_t;
+
 /** A numeric setting of the machine, shown on Settings > Measuring and stored with its Save. */
 typedef struct {
     const char *name;          /*!< "Readings averaged" */
@@ -146,6 +167,14 @@ typedef struct {
     const hmi_mc_param_t *params;
     const char *params_title;   /*!< Tile and page title; NULL = "Measuring" */
     const char *params_caption; /*!< Tile caption, two short lines at most */
+
+    /* ---- Settings > USB disk: the results on a USB flash disk (disk_status NULL = no tile) ---- */
+    void (*disk_status)(hmi_disk_status_t *out);
+    /** Saving to the disk on or off. @return false if the setting could not be stored */
+    bool (*disk_save)(bool on);
+    void (*disk_eject)(void);   /*!< Write what waits, then release the disk */
+    void (*disk_format)(void);  /*!< Format a disk that is not readable (HMI_DISK_BAD); erases it */
+    const char *disk_caption;   /*!< What is saved, e.g. "One CSV line per cycle, one file per day" */
 
     /* ---- IO monitor (n_in = n_out = 0: the EtherCAT couplers as before) ---- */
     const char *io_source;   /*!< Caption, e.g. "PLC XBM-DN32S" */

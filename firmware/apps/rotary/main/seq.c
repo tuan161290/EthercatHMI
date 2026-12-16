@@ -28,6 +28,7 @@
 #include "esp_heap_caps.h"
 #include "field.h"
 #include "hmi.h"
+#include "results.h"
 #include "machine_alarm.h"
 #include "machine_clock.h"
 #include "machine_params.h"
@@ -945,6 +946,7 @@ static void evaluate(void)
     if (++s_unsaved >= CNT_SAVE_EVERY) {
         counters_save();
     }
+    results_cycle(); /* its line on the USB disk */
 }
 
 /* The end of a master cycle: its heights become M1..M4. No result OK/NG, nothing counted. */
@@ -966,6 +968,7 @@ static void store_master(void)
     s_master_run = false;
     ESP_LOGI(TAG, "master stored: %ld %ld %ld %ld (0.0001 mm)", (long)m.m[0], (long)m.m[1], (long)m.m[2],
              (long)m.m[3]);
+    results_cycle(); /* the master heights on the USB disk too */
 }
 
 /* The work (load) position: P05 when taught, else P01 (user, 2026-11-30: after homing the jig must

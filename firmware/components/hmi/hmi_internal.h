@@ -351,6 +351,7 @@ typedef enum {
     HMI_SET_TIME,
     HMI_SET_SERVO,
     HMI_SET_MEASURE, /* only with a machine that has settings (hmi_machine_t.params) */
+    HMI_SET_USB,     /* only with a machine that saves its results to a USB disk (hmi_machine_t.disk_status) */
     HMI_SET_RECIPE,
     HMI_SET_USERS,
     HMI_SET_MAINTENANCE,
@@ -379,6 +380,9 @@ void hmi_servo_create(lv_obj_t *root, lv_obj_t *head);
 void hmi_measure_create(lv_obj_t *root, lv_obj_t *head);
 /** A machine with settings is registered: Settings shows the Measuring tile. */
 bool hmi_measure_available(void);
+/** Settings > USB disk (hmi_page_usb.c): the machine's result disk. */
+void hmi_usb_create(lv_obj_t *root, lv_obj_t *head);
+bool hmi_usb_available(void);
 
 /** Settings > Network: Wi-Fi and internet time (hmi_page_network.c). */
 void hmi_network_create(lv_obj_t *root, lv_obj_t *head);

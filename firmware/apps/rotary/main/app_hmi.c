@@ -13,6 +13,7 @@
 #include "field.h"
 #include "hmi_machine.h"
 #include "lvgl.h"
+#include "results.h"
 #include "rotary_io.h"
 #include "seq.h"
 
@@ -457,6 +458,11 @@ static const hmi_machine_t s_machine = {
                    "when a height differs from its master by more than that point's master "
                    "tolerance (Settings \xE2\x80\xBA Measuring).",
     .values_image = JIG_IMAGE,
+    .disk_status = results_disk_status,
+    .disk_save = results_save_set,
+    .disk_eject = results_eject,
+    .disk_format = results_format,
+    .disk_caption = "One CSV line per cycle, one file per day",
     /* H1-H4 divide the orange ring of jig.bin into four equal arcs (user, 2026-12-15): at 135, 225, 315
      * and 45 degrees on the middle of the band. Circles fitted to the band's inner and outer edges
      * (0.8 px at most off): centre (165.49, 164.20), radius 138.30 and 150.07, middle 144.19. */

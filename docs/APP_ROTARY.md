@@ -50,6 +50,8 @@ Alarm (mức Warning, không tính 15 s đầu sau khi khởi động và các l
 |----|---------|
 | G01 | Đầu đo không trả lời / không tìm thấy |
 | P01 | PLC không trả lời / không tìm thấy |
+| U01 | Kết quả không ghi được vào USB: đang bật lưu nhưng không có USB, USB không đọc được (cần FAT32), đã Eject hoặc ghi lỗi (chỉ sau 10 s kể từ khi khởi động) |
+| U02 | Mất kết quả: số dòng chờ USB vượt 500, các dòng cũ nhất bị bỏ (còn đến lần khởi động sau) |
 
 ## 4. Keyence DL-RS1A
 
@@ -104,6 +106,25 @@ App đăng ký máy với HMI dùng chung qua `hmi_machine_register()` (`compone
 
 Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/tools/hmi_sim/sim_build.py run main jog teach io` render các trang với máy giả (`tools/hmi_sim/sim_rotary.c`). Ngày 2026-11-28 đã chụp thêm màn hình Main (Auto và Manual) và IO monitor trên board, chưa có trục, PLC hay đầu đo.
 
+## 5c. Lưu kết quả vào USB flash (2026-12-16)
+
+Người dùng yêu cầu làm theo cơ chế của WatchButtonInspect (`D:\Projects\Mobase\WatchButtonInspect`, `components/result`).
+
+- **Phần chung** `components/usb_disk` (dùng được cho app khác): driver MSC (`espressif/usb_host_msc` 1.3.1) gắn vào USB host đang chạy, FAT ở `/usb`. Ở app rotary, `usb_serial` đã cài USB host (cổng gốc giữ Full Speed vì hub CH334F, `docs/APP_ROTARY.md` mục 1), nên `usb_disk_start()` chỉ thêm driver MSC làm thêm một client, phải gọi sau `field_start()`. Nếu chưa ai cài host thì nó tự cài và tự chạy USB Host Library.
+  - Mỗi dòng: mở file, ghi, `fsync`, đóng. Rút USB giữa hai chu trình không mất gì.
+  - Không có USB, hoặc USB chưa ghi được: dòng chờ trong PSRAM, tối đa 500 dòng (khoảng 280 KB), cắm USB vào là ghi bù. Quá 500 thì bỏ dòng cũ nhất và đếm "lost". Dòng chờ mất khi tắt nguồn.
+  - Dòng tiêu đề được ghi khi file mới, hoặc khi tiêu đề trong file khác tiêu đề hiện tại. File có dòng cuối bị cắt dở (rút USB lúc đang ghi) thì xuống dòng trước khi ghi tiếp.
+  - USB không đọc được (không phải FAT): báo "Not FAT32", có nút Format (hỏi lại trước, xoá hết; cluster 32 KB).
+  - Tên file dài hơn 8.3 cần `CONFIG_FATFS_LFN_HEAP=y` (`apps/rotary/sdkconfig.defaults`).
+- **Phần của app** `main/results.c`: mỗi chu trình xong có kết quả (OK, NG, và chu trình Master) ghi một dòng vào `<YYYYMMDD>_Rotary.csv` ở thư mục gốc của USB, mỗi ngày một file. Chu trình Error hoặc bị dừng thì không ghi.
+  - Cột: `Date,Time,Result,H1 (mm),H2 (mm),H3 (mm),H4 (mm),Max-min (mm),Tolerance (mm),H1-M1 (mm),H2-M2 (mm),H3-M3 (mm),H4-M4 (mm),Cycle (s),Total,OK,NG`. Chiều cao 4 số lẻ (chu trình đo ở 0,0001 mm), dấu phẩy ngăn cột, CR LF. Cột H−M chỉ có khi chu trình được so với master. Chu trình Master ghi Result `MASTER` với chiều cao của master, không có Max-min.
+  - **Board Waveshare không có RTC**: khi đồng hồ chưa đặt (W001), file là `NODATE_Rotary.csv` và cột Date, Time để trống. Đặt giờ ở Settings › Time, bằng NTP (Wi-Fi) hoặc `flash.ps1` menu 7.
+  - Bật/tắt "Save to USB" lưu ở machine store, key `rot_usb`, mặc định **bật**.
+  - Alarm U01, U02 (bảng ở mục 3).
+- **HMI:** ô **USB disk** trong Settings (ô thứ 12, cấp Operator; `hmi_page_usb.c`, qua các hook `disk_*` của `hmi_machine_t`, nên component `hmi` không phụ thuộc `usb_disk`). Trái: công tắc Save to USB, file ghi gần nhất, số dòng đã ghi từ lúc khởi động, đang chờ, bị mất. Phải: trạng thái USB (Ready, No disk, Not FAT32, Formatting, Ejected, Write error), dung lượng trống, Eject, Format. Ở Auto chỉ có Main và Alarms, nên muốn vào trang này phải chuyển Manual; rút USB giữa hai chu trình không cần Eject.
+- **Console** `res`: trạng thái; `res save on|off`; `res test` (ghi một dòng giả vào `TEST_Rotary.csv`); `res eject`; `res format yes`.
+- Đã build và kiểm trong simulator (2026-12-16). **Chưa chạy trên board:** lúc đó board cắm vào PC là board Guition (COM5), không phải board Waveshare của máy rotary. Cần thử: USB cắm thẳng và qua hub CH334F cùng hai cáp PL2303, ghi dòng, rút cắm, Eject, Format, đọc file trên PC.
+
 ## 6. Console
 
 | Lệnh | Việc |
@@ -128,6 +149,8 @@ Simulator: `FW_APP=rotary SIM_BUILD=D:/esp/build/hmi_sim_rotary python firmware/
 | `seq cfg [...]` | Cài đặt và timer của chu trình (`docs/ROTARY_CYCLE_IO.md` mục 2) |
 | `seq out <hex>\|off` | Thử đầu ra khi máy đứng yên |
 | `seq count reset` | Xóa bộ đếm OK/NG |
+| `res` | USB flash: trạng thái, số dòng đã ghi/đang chờ/bị mất (mục 5c) |
+| `res save on\|off`, `res test`, `res eject`, `res format yes` | Bật/tắt lưu, ghi một dòng thử, nhả USB, format USB không đọc được |
 
 ## 7. Kiểm thử
 

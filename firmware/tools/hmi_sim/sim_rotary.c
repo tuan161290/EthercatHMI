@@ -151,6 +151,30 @@ static const lv_image_dsc_t s_jig = {
 #define JIG_IMAGE NULL
 #endif
 
+/* Settings > USB disk: a disk mounted, a few results written */
+static bool s_disk_save = true;
+
+static void disk_status_cb(hmi_disk_status_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = HMI_DISK_OK;
+    out->save = s_disk_save;
+    out->total_mb = 7629;
+    out->free_mb = 7412;
+    out->written = 37;
+    snprintf(out->file, sizeof(out->file), "20261216_Rotary.csv");
+}
+
+static bool disk_save_cb(bool on)
+{
+    s_disk_save = on;
+    return true;
+}
+
+static void disk_nop_cb(void)
+{
+}
+
 static const hmi_machine_t s_machine = {
     .status = status_cb,
     .command = command_cb,
@@ -164,6 +188,11 @@ static const hmi_machine_t s_machine = {
                    "when a height differs from its master by more than that point's master "
                    "tolerance (Settings \xE2\x80\xBA Measuring).",
     .values_image = JIG_IMAGE,
+    .disk_status = disk_status_cb,
+    .disk_save = disk_save_cb,
+    .disk_eject = disk_nop_cb,
+    .disk_format = disk_nop_cb,
+    .disk_caption = "One CSV line per cycle, one file per day",
     /* H1-H4 divide the orange ring of jig.bin into four equal arcs (user, 2026-12-15): at 135, 225, 315
      * and 45 degrees on the middle of the band. Circles fitted to the band's inner and outer edges
      * (0.8 px at most off): centre (165.49, 164.20), radius 138.30 and 150.07, middle 144.19. */

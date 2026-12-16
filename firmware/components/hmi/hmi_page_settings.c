@@ -2,7 +2,7 @@
  * Settings: one tile per settings page with the user level it needs (tiles instead of the
  * mockup's rows, user 2026-10-11: easier to hit on the touch screen). Built: Time
  * (hmi_page_time.c), Servo (hmi_page_servo.c), Measuring (hmi_page_measure.c, only with a machine
- * that has settings), EtherCAT (hmi_page_ethercat.c), Network
+ * that has settings), USB disk (hmi_page_usb.c, only with a machine that saves results), EtherCAT (hmi_page_ethercat.c), Network
  * (hmi_page_network.c), System (display settings and screen timeouts, here) and System info
  * (hmi_page_info.c). Recipe, User & password, Maintenance and Backup / restore have no mockup yet
  * and open a placeholder. Sub-pages keep Settings selected on the rail and show the
@@ -31,6 +31,7 @@ typedef enum {
     SUB_TIME = HMI_SET_TIME,
     SUB_SERVO = HMI_SET_SERVO,
     SUB_MEASURE = HMI_SET_MEASURE,
+    SUB_USB = HMI_SET_USB,
     SUB_RECIPE = HMI_SET_RECIPE,
     SUB_USERS = HMI_SET_USERS,
     SUB_MAINTENANCE = HMI_SET_MAINTENANCE,
@@ -52,6 +53,7 @@ static const struct {
     [SUB_TIME] = {"Time", "Time", "Timers, date and clock", "Engineer", HMI_ICON_CLOCK},
     [SUB_SERVO] = {"Servo", "Servo", "Speed, limits and homing per axis", "Engineer", HMI_ICON_GAUGE},
     [SUB_MEASURE] = {"Measuring", "Measuring", "Tolerances and other machine settings", "Engineer", HMI_ICON_CHECK},
+    [SUB_USB] = {"USB disk", "USB disk", "Results saved to a flash disk", "Operator", HMI_ICON_SAVE},
     [SUB_RECIPE] = {"Recipe", "Recipe", "Products and their parameters", "Operator", HMI_ICON_DOCUMENT},
     [SUB_USERS] = {"Users", "User & password", "Login and access levels", "Admin", HMI_ICON_USER},
     [SUB_MAINTENANCE] = {"Maintenance", "Maintenance", "Run hours and service", "Engineer", HMI_ICON_WRENCH},
@@ -163,7 +165,7 @@ static lv_obj_t *crumb_create(lv_obj_t *root, sub_t sub)
 
 static bool built(sub_t sub)
 {
-    return sub == SUB_TIME || sub == SUB_SERVO || sub == SUB_MEASURE || sub == SUB_SYSTEM || sub == SUB_ETHERCAT || sub == SUB_NETWORK ||
+    return sub == SUB_TIME || sub == SUB_SERVO || sub == SUB_MEASURE || sub == SUB_USB || sub == SUB_SYSTEM || sub == SUB_ETHERCAT || sub == SUB_NETWORK ||
            sub == SUB_INFO;
 }
 
@@ -218,8 +220,8 @@ static void list_create(lv_obj_t *root)
     lv_obj_set_style_pad_column(grid, TILE_GAP, 0);
     int cell = 0;
     for (int i = 0; i < SUB_COUNT; i++) {
-        if (i == SUB_MEASURE && !hmi_measure_available()) {
-            continue; /* no machine settings: no tile */
+        if ((i == SUB_MEASURE && !hmi_measure_available()) || (i == SUB_USB && !hmi_usb_available())) {
+            continue; /* no machine settings, no result disk: no tile */
         }
         tile_create(grid, (sub_t)i, cell++);
     }
@@ -573,6 +575,8 @@ static void show(sub_t sub)
         hmi_servo_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_MEASURE) {
         hmi_measure_create(s_root, crumb_create(s_root, sub));
+    } else if (sub == SUB_USB) {
+        hmi_usb_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_NETWORK) {
         hmi_network_create(s_root, crumb_create(s_root, sub));
     } else if (sub == SUB_INFO) {
