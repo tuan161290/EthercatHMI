@@ -6,6 +6,8 @@
 # /dev/fb0: deploy deletes it (removed from the user's board on 2026-12-13, copy on the PC in
 # D:\esp\backup\lume\).
 # Settings (EHMI_*) can be put in /opt/ehmi/ehmi.env, one VAR=value per line.
+# The photo frame (project PhotoFrame, /etc/init.d/S91pframe) can own the screen instead: /etc/lume-app
+# says which one runs (ehmi when the file is missing); 'lume-app ehmi|pframe' switches.
 
 DAEMON=/opt/ehmi/ehmi
 PIDFILE=/run/ehmi.pid
@@ -42,6 +44,11 @@ isolate() {
 }
 
 start() {
+    app=$(cat /etc/lume-app 2>/dev/null || echo ehmi)
+    if [ "$app" != ehmi ]; then
+        echo "ehmi: the screen belongs to $app (/etc/lume-app); 'lume-app ehmi' switches back"
+        return 0
+    fi
     [ -x "$DAEMON" ] || { echo "ehmi: $DAEMON missing"; return 1; }
     # The EtherCAT port carries no IP traffic: no address, no DHCP client of its own.
     for pid in $(pgrep -f "udhcpc.*$ECAT_IF" 2>/dev/null); do kill "$pid"; done

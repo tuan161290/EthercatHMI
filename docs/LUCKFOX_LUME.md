@@ -80,6 +80,7 @@ luckfox\tools\lume.ps1 log        # 60 dòng log cuối
 luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 ```
 
+- **Từ 2026-12-17, NAS không nhận khoá `id_ed25519_truenas` cho `root` nữa** (có lẽ mất khi NAS khởi động lại: khoá thêm tay vào `/root/.ssh/authorized_keys` thì TrueNAS dựng lại; muốn giữ phải thêm qua Credentials › Users › root). User `tuan` đăng nhập được bằng mật khẩu nhưng không có quyền Docker hay sudo, nên `lume.ps1 build` (cần `docker exec`) chưa chạy được. Dự án PhotoFrame build ngay trên máy NAS bằng trình biên dịch của SDK, không cần Docker (`PhotoFrame\tools\build_lume.sh`).
 - `-Nas root@192.168.31.254` và `-Board root@<IP board>` đổi được. `ssh`/`scp` là OpenSSH của Windows: dùng khoá trong `~\.ssh`, nếu không có thì hỏi mật khẩu.
 - Trong container, tay: `bash /work/ehmi-src/luckfox/tools/build_in_container.sh /work/ehmi-src /work/ehmi-build`.
 - Sau khi đổi một tuỳ chọn chung trong `firmware/sdkconfig.defaults`: build lại General App bằng ESP-IDF, rồi `python luckfox/tools/gen_sdkconfig.py` để tạo lại `luckfox/config/sdkconfig.h` (commit file này). Tuỳ chọn riêng của Lume nằm trong `luckfox/config/lume_config.h`.
@@ -88,6 +89,10 @@ luckfox\tools\lume.ps1 cmd topo   # một lệnh console
 
 - Chương trình: `/opt/ehmi/ehmi`; dữ liệu: `/opt/ehmi/data/`; log: `/var/log/ehmi.log` (bản trước: `.1`).
 - `/etc/init.d/S90ehmi` khởi động lúc boot: bỏ địa chỉ IP và DHCP trên cổng EtherCAT (`EHMI_ECAT_IF`), nhả fbcon, chạy `ehmi` nền. Ehmi thoát hay crash thì sau 2 s được chạy lại (vòng lặp shell; `S90ehmi stop` dừng vòng lặp trước rồi mới dừng ehmi). Đã thử trên board: `kill -9` → chạy lại; reboot → chỉ có ehmi, HMI lên sau khoảng 1 s kể từ khi ehmi chạy.
+- Khung ảnh (dự án riêng `D:\Projects\PhotoFrame`, 2026-12-17) có thể dùng màn hình thay cho ehmi, mỗi lúc một chương trình.
+  - `/etc/lume-app` chứa `ehmi` hoặc `pframe`; không có file thì là `ehmi`. `S90ehmi` chỉ chạy ehmi khi file chọn `ehmi`.
+  - `lume-app pframe` / `lume-app ehmi` (cài bởi `PhotoFrame\tools\pframe.ps1 deploy`) chuyển qua lại ngay. Chuyển sang khung ảnh là dừng ehmi, tức dừng luôn bus EtherCAT.
+  - Chưa kiểm trên board.
 - Chỉ ehmi vẽ lên `/dev/fb0`: `deploy` **xoá** demo LVGL của Luckfox (`/usr/bin/luckfox_lvgl_demo`, `/etc/init.d/S71lvgl_launcher`). Trên board của người dùng đã xoá ngày 2026-12-13 theo yêu cầu. Bản sao ở `D:\esp\backup\lume\luckfox_lvgl_demo_2026-12-13.tgz` (tar có đường dẫn, md5 của chương trình 563a1b2e…); muốn lấy lại thì `tar xzf ... -C /` rồi reboot. `S70launcher` (Qt `Launcher`) không làm gì vì board không có `/usr/bin/Launcher`. `lume.ps1 deploy -Restore` chỉ gỡ `S90ehmi`.
 - Biến môi trường (đặt trong `/opt/ehmi/ehmi.env`, mỗi dòng `VAR=giá trị`): `EHMI_ECAT_IF` (eth1), `EHMI_LAN_IF` (eth0), `EHMI_RT_CPU` (3), `EHMI_ROTATION` (270), `EHMI_FBDEV` (/dev/fb0), `EHMI_TOUCH_DEV`, `EHMI_BACKLIGHT`, `EHMI_DATA` (/opt/ehmi/data), `EHMI_RTC` (/dev/rtc0).
 - Console: `ehmi-cmd <lệnh>` (cùng lệnh như `ecat>` trên ESP: `topo`, `scan`, `axis 1 on`, `sdo 1 6041`, `cpu`, `mem`, `screenshot` ...). Hoặc dừng dịch vụ (`/etc/init.d/S90ehmi stop`) và chạy `/opt/ehmi/ehmi` trong SSH để gõ trực tiếp.
