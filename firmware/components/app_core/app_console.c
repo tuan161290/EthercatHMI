@@ -49,7 +49,10 @@ static int cmd_mem(int argc, char **argv)
     static const char *const tasks[] = {"ecat",      "emac_rx",    "ecat_chk",  "ecat_mon",  "ecat_sdo",
                                         "alarms",    "taskLVGL",   "net",       "tiT",       "sys_evt",
                                         "esp_timer", "console_repl", "sdio_read", "sdio_write", "sdio_process_rx",
-                                        "sdio_rx_buf", "rpc_rx",   "rpc_tx",    "ipc0",      "ipc1"};
+                                        "sdio_rx_buf", "rpc_rx",   "rpc_tx",    "ipc0",      "ipc1",
+                                        /* USB host (usb_serial, usb_disk) and the rotary app's tasks */
+                                        "usb_fs",    "usb_lib",    "usb_ser",   "USB-CDC",   "usb_disk",
+                                        "USB MSC",   "seq",        "gauge",     "plc"};
     printf("KB         %9s %9s %9s %9s\n", "free", "lowest", "largest", "total");
     mem_line("Internal", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     mem_line("PSRAM", MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

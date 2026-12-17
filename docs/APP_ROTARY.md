@@ -128,7 +128,8 @@ Người dùng yêu cầu làm theo cơ chế của WatchButtonInspect (`D:\Proj
   - `res test` ghi đúng; Eject nhả USB, U01 hiện, dòng sau đó nằm chờ; nạp lại firmware (khởi động lại) làm mất dòng đang chờ, đúng thiết kế.
   - Ba chu trình thật (NG, lệch master) ghi đúng vào `20261216_Rotary.csv`, khớp `seq`. Ví dụ: `2026-12-16,16:46:05,NG,13.4800,13.4688,13.5420,13.4800,0.0732,0.1500,0.0253,0.1389,0.1220,-0.0420,6.5,30,9,21`.
   - RAM trong khi chạy: 92 KB trống, khối lớn nhất 44 KB (trước khi có USB flash: 108 KB và 61 KB).
-  - **Chưa giải thích:** một lần board khởi động lại ngay lúc gửi `seq start` qua console. Đồng hồ còn giữ, nên là reset mềm (panic, watchdog, reset từ host hoặc sụt áp), không phải mất điện; log của lần đó bị lọc mất. Chạy lại `seq start` không lặp lại. Firmware chưa ghi lý do reset.
+  - **Chưa giải thích:** một lần board khởi động lại ngay lúc gửi `seq start` qua console. Đồng hồ còn giữ, nên là reset mềm (panic, watchdog, reset từ host hoặc sụt áp), không phải mất điện; log của lần đó bị lọc mất. Chạy lại `seq start` không lặp lại.
+  - Người dùng (2026-12-16/17): board tắt khi cắm USB flash lúc đang chạy, và hay tự reset sau khi chạy xong một chu trình (lúc ghi dòng kết quả ra USB). Lần reset ngày 2026-12-17 làm mất đồng hồ, tức là mất nguồn hẳn. Nghi do nguồn 5 V (dòng khởi động của USB flash khi cắm, dòng lúc ghi), chưa xác nhận. Từ 2026-12-17 firmware ghi lý do mỗi lần khởi động (`components/app_core/app_restart.c`, alarm W002), stack task `usb_disk` tăng lên 8 KB, lệnh `mem` liệt kê cả các task USB và của app.
   - Chưa thử: rút cắm USB khi đang chạy, Format, mở file trên PC.
 
 ## 6. Console

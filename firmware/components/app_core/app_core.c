@@ -12,6 +12,9 @@
 #include <string.h>
 #include <time.h>
 #include "app_alarms.h"
+#ifdef ESP_PLATFORM
+#include "app_restart.h"
+#endif
 #include "app_console.h"
 #include "app_core.h"
 #include "board_eth.h"
@@ -224,6 +227,9 @@ void app_core_start(void)
     ESP_ERROR_CHECK(machine_alarm_init());
     machine_timers_init();
     (void)machine_clock_init(); /* logs its own errors; the HMI shows "Clock not set" */
+#ifdef ESP_PLATFORM
+    app_restart_init(); /* why this start; after the clock, which runs on across a software reset */
+#endif
 
     s_panel_active = panel_load();
 #if CONFIG_APP_HMI

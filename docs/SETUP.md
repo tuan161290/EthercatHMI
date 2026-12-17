@@ -434,6 +434,7 @@ Phần cần drive và R1EC thật thì **chưa thử**.
    | A301–A316 | Trục không dùng được (bố cục PDO không đúng) |
    | A401–A404 | R1EC báo Device Status ≠ 0 |
    | W001 | Đồng hồ chưa đặt (RTC mất giờ hoặc không trả lời) |
+   | W002 | Bộ điều khiển khởi động lại bất thường: lỗi phần mềm (panic), watchdog, sụt áp (brown-out) hoặc không rõ lý do. Nội dung ghi lý do, và với lỗi phần mềm thì tên lỗi, task, core, địa chỉ lệnh (`app_restart.c`). Còn trong danh sách đến khi Acknowledge (từ 2026-12-17) |
 
 2. **IO monitor**
    - Cần R1EC trong topology đã Accept và bus ở OP. Địa chỉ đánh số liên tục theo thứ tự module: X0.0 là DI đầu tiên, Y0.0 là DO đầu tiên. Tên tín hiệu chưa có (chưa có danh sách IO của máy), nên cột tên ghi "Slot s · ch n".

@@ -9,6 +9,8 @@
  *   A301..A316 axis not usable (PDO layout)
  *   A401..A404 remote IO coupler fault (R1EC Device Status != 0)
  *   W001 clock not set
+ *   W002 the controller restarted after a software error, a watchdog, a brown-out or an unknown
+ *        reset (app_restart.c); stays until acknowledged
  * Machine-sequence alarms will get their own codes once the sequence exists.
  */
 
@@ -24,6 +26,9 @@
 #include "freertos/task.h"
 #include "machine_alarm.h"
 #include "machine_clock.h"
+#ifdef ESP_PLATFORM
+#include "app_restart.h"
+#endif
 
 #define POLL_MS          200
 #define LINK_GRACE_US    8000000 /* the PHY needs a few seconds after reset */
@@ -175,6 +180,55 @@ static void clock_alarm(void)
            !machine_clock_valid());
 }
 
+#ifdef ESP_PLATFORM
+/* W002: raised once at start-up after an abnormal restart; an event, not a condition, so it is
+ * "present" until the operator acknowledges it, then it leaves the list for the history. */
+static void restart_alarm(void)
+{
+    static enum { R_IDLE, R_RAISED, R_DONE } st;
+    static machine_alarm_t *list;
+    char src[MACHINE_ALARM_SOURCE_LEN];
+    if (st == R_DONE) {
+        return;
+    }
+    if (!app_restart_abnormal()) {
+        st = R_DONE;
+        return;
+    }
+    snprintf(src, sizeof(src), "Controller%s%s", app_restart_when()[0] ? " \xC2\xB7 restarted " : "",
+             app_restart_when());
+    const char *remedy = "Note what the machine was doing. If it happens again, keep the console log (USB) of "
+                         "the restart for the firmware's maintainer. A brown-out: check the 24 V supply.";
+    if (st == R_IDLE) {
+        report("W002", MACHINE_ALARM_WARNING, "Controller restarted unexpectedly", src, app_restart_text(), remedy,
+               true);
+        list = heap_caps_calloc(MACHINE_ALARM_ACTIVE_MAX, sizeof(*list), MALLOC_CAP_SPIRAM);
+        st = R_RAISED;
+        return;
+    }
+    if (list == NULL) {
+        return; /* no memory to look: it stays until the next start */
+    }
+    const int n = machine_alarm_list(list, MACHINE_ALARM_ACTIVE_MAX);
+    bool found = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list[i].code, "W002") == 0) {
+            found = true;
+            if (machine_alarm_state(&list[i]) == MACHINE_ALARM_ST_ACK) {
+                report("W002", MACHINE_ALARM_WARNING, "Controller restarted unexpectedly", src, app_restart_text(),
+                       remedy, false);
+                found = false;
+            }
+        }
+    }
+    if (!found) {
+        heap_caps_free(list);
+        list = NULL;
+        st = R_DONE;
+    }
+}
+#endif
+
 static void alarms_task(void *arg)
 {
     s_ax = heap_caps_calloc(1, sizeof(*s_ax), MALLOC_CAP_SPIRAM);
@@ -189,6 +243,9 @@ static void alarms_task(void *arg)
         axis_alarms();
         io_alarms();
         clock_alarm();
+#ifdef ESP_PLATFORM
+        restart_alarm();
+#endif
     }
 }
 

@@ -411,7 +411,8 @@ esp_err_t usb_disk_start(void)
         .callback = msc_event,
     };
     ESP_RETURN_ON_ERROR(msc_host_install(&msc), TAG, "msc_host_install");
-    ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(disk_task, "usb_disk", 6144, NULL, PRIO_DISK, NULL, CORE) == pdPASS,
+    /* 8 KB as WatchButtonInspect's result task: FATFS and stdio (fopen, fwrite, fsync) go deep */
+    ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(disk_task, "usb_disk", 8192, NULL, PRIO_DISK, NULL, CORE) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "task");
     ESP_LOGI(TAG, "waiting for a USB flash disk (FAT32), mounted at " USB_DISK_MOUNT);
     return ESP_OK;
